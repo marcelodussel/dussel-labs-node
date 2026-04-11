@@ -1,0 +1,69 @@
+{
+  "name": "async-vs-sync",
+  "cachedSameFile": {
+    "description": "One file in the OS page cache; N reads of the same path (sync sequential vs async concurrent).",
+    "runs": [
+      {
+        "fileCount": 10,
+        "syncMs": 0.0992,
+        "asyncMs": 0.9965
+      },
+      {
+        "fileCount": 50,
+        "syncMs": 0.4506,
+        "asyncMs": 4.4571
+      },
+      {
+        "fileCount": 100,
+        "syncMs": 0.6991,
+        "asyncMs": 18.1301
+      },
+      {
+        "fileCount": 500,
+        "syncMs": 4.5928,
+        "asyncMs": 56.6022
+      },
+      {
+        "fileCount": 1000,
+        "syncMs": 9.0181,
+        "asyncMs": 96.447
+      }
+    ]
+  },
+  "uniqueFiles": {
+    "description": "N unique files; exactly one read per file (sync sequential vs async concurrent).",
+    "runs": [
+      {
+        "fileCount": 10,
+        "syncMs": 0.0833,
+        "asyncMs": 1.9508
+      },
+      {
+        "fileCount": 50,
+        "syncMs": 0.3733,
+        "asyncMs": 7.3589
+      },
+      {
+        "fileCount": 100,
+        "syncMs": 0.6511,
+        "asyncMs": 7.557
+      },
+      {
+        "fileCount": 500,
+        "syncMs": 3.5259,
+        "asyncMs": 41.05
+      },
+      {
+        "fileCount": 1000,
+        "syncMs": 6.9217,
+        "asyncMs": 88.9642
+      }
+    ]
+  },
+  "meta": {
+    "nodeVersion": "v24.7.0",
+    "repeatsPerPointCached": 3,
+    "repeatsPerPointUnique": 1,
+    "fileSizeBytes": 8192
+  }
+}
