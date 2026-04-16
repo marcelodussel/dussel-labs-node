@@ -1,26 +1,195 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: 240 5% 97%;
+  --foreground: 240 10% 10%;
+
+  --card: 0 0% 100%;
+  --card-foreground: 240 10% 10%;
+
+  --popover: 0 0% 100%;
+  --popover-foreground: 240 10% 10%;
+
+  --primary: 301 63% 29%;
+  --primary-foreground: 0 0% 100%;
+
+  --secondary: 300 10% 94%;
+  --secondary-foreground: 301 63% 29%;
+
+  --muted: 240 5% 93%;
+  --muted-foreground: 240 5% 45%;
+
+  --accent: 301 63% 95%;
+  --accent-foreground: 301 63% 29%;
+
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 0 0% 100%;
+
+  --border: 240 6% 90%;
+  --input: 240 6% 90%;
+  --ring: 301 63% 29%;
+
+  --radius: 0.5rem;
+
+  --sidebar-background: 0 0% 100%;
+  --sidebar-foreground: 240 5% 35%;
+  --sidebar-primary: 301 63% 29%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 301 63% 95%;
+  --sidebar-accent-foreground: 301 63% 25%;
+  --sidebar-border: 240 6% 92%;
+  --sidebar-ring: 301 63% 29%;
+
+  --chart-1: 301 63% 29%;
+  --chart-2: 301 63% 45%;
+  --chart-3: 301 40% 60%;
+  --chart-4: 200 60% 50%;
+  --chart-5: 150 50% 45%;
+
+  --insight-bg: 301 63% 96%;
+  --insight-border: 301 63% 75%;
+  --insight-foreground: 301 63% 20%;
+
+  --code-bg: 240 10% 12%;
+  --code-foreground: 240 5% 90%;
+
+  --chart-grid: 240 6% 90%;
+}
+
+.dark {
+  --background: 301 50% 12%;
+  --foreground: 300 10% 92%;
+
+  --card: 301 45% 16%;
+  --card-foreground: 300 10% 92%;
+
+  --popover: 301 45% 16%;
+  --popover-foreground: 300 10% 92%;
+
+  --primary: 301 55% 55%;
+  --primary-foreground: 0 0% 100%;
+
+  --secondary: 301 30% 22%;
+  --secondary-foreground: 301 40% 75%;
+
+  --muted: 301 30% 18%;
+  --muted-foreground: 300 10% 60%;
+
+  --accent: 301 40% 24%;
+  --accent-foreground: 301 40% 80%;
+
+  --destructive: 0 70% 50%;
+  --destructive-foreground: 0 0% 100%;
+
+  --border: 301 30% 22%;
+  --input: 301 30% 22%;
+  --ring: 301 55% 55%;
+
+  --sidebar-background: 301 45% 15%;
+  --sidebar-foreground: 300 10% 70%;
+  --sidebar-primary: 301 55% 55%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 301 40% 22%;
+  --sidebar-accent-foreground: 301 40% 80%;
+  --sidebar-border: 301 30% 20%;
+  --sidebar-ring: 301 55% 55%;
+
+  --chart-1: 301 55% 55%;
+  --chart-2: 301 50% 65%;
+  --chart-3: 301 40% 72%;
+  --chart-4: 200 50% 60%;
+  --chart-5: 150 40% 55%;
+
+  --insight-bg: 301 40% 18%;
+  --insight-border: 301 45% 40%;
+  --insight-foreground: 301 40% 80%;
+
+  --code-bg: 301 50% 8%;
+  --code-foreground: 300 10% 85%;
+
+  --chart-grid: 301 30% 28%;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+
+  --color-sidebar: hsl(var(--sidebar-background));
+  --color-sidebar-foreground: hsl(var(--sidebar-foreground));
+  --color-sidebar-primary: hsl(var(--sidebar-primary));
+  --color-sidebar-primary-foreground: hsl(var(--sidebar-primary-foreground));
+  --color-sidebar-accent: hsl(var(--sidebar-accent));
+  --color-sidebar-accent-foreground: hsl(var(--sidebar-accent-foreground));
+  --color-sidebar-border: hsl(var(--sidebar-border));
+  --color-sidebar-ring: hsl(var(--sidebar-ring));
+
+  --color-chart-1: hsl(var(--chart-1));
+  --color-chart-2: hsl(var(--chart-2));
+  --color-chart-3: hsl(var(--chart-3));
+  --color-chart-4: hsl(var(--chart-4));
+  --color-chart-5: hsl(var(--chart-5));
+
+  --color-insight-bg: hsl(var(--insight-bg));
+  --color-insight-border: hsl(var(--insight-border));
+  --color-insight-foreground: hsl(var(--insight-foreground));
+
+  --color-code-bg: hsl(var(--code-bg));
+  --color-code-foreground: hsl(var(--code-foreground));
+
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@utility animate-fade-in {
+  animation: fade-in 0.4s ease-out forwards;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
 }

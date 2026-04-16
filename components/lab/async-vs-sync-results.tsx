@@ -14,7 +14,6 @@ export interface AsyncVsSyncRun {
 }
 
 export interface AsyncVsSyncScenarioBlock {
-  description: string;
   runs: AsyncVsSyncRun[];
 }
 
@@ -27,6 +26,9 @@ export interface AsyncVsSyncResult {
     repeatsPerPointCached?: number;
     repeatsPerPointUnique?: number;
     fileSizeBytes?: number;
+    uniqueScenarioTransport?: "http-local";
+    uniqueServerListen?: string;
+    uniqueClientMode?: string;
   };
 }
 
@@ -44,7 +46,6 @@ function isRunRow(item: unknown): boolean {
 function isScenarioBlock(o: unknown): o is AsyncVsSyncScenarioBlock {
   if (o === null || typeof o !== "object") return false;
   const b = o as Record<string, unknown>;
-  if (typeof b.description !== "string" || b.description.length === 0) return false;
   if (!Array.isArray(b.runs) || b.runs.length === 0) return false;
   return b.runs.every(isRunRow);
 }
@@ -69,7 +70,15 @@ function readFileAsText(file: File): Promise<string> {
 
 function formatSpeedup(syncMs: number, asyncMs: number): string {
   if (asyncMs <= 0) return "—";
-  return `${(syncMs / asyncMs).toFixed(1)}×`;
+  return `${(syncMs / asyncMs).toFixed(2)}×`;
+}
+
+function formatAsyncAverage(syncMs: number, asyncMs: number): string {
+  if (syncMs <= 0 || asyncMs <= 0) return "—";
+  const ratio = asyncMs / syncMs;
+  if (!Number.isFinite(ratio)) return "—";
+  if (ratio >= 1) return `${ratio.toFixed(1)}× slower`;
+  return `${(1 / ratio).toFixed(1)}× faster`;
 }
 
 function maxRun(runs: AsyncVsSyncRun[]): AsyncVsSyncRun | null {
@@ -79,11 +88,10 @@ function maxRun(runs: AsyncVsSyncRun[]): AsyncVsSyncRun | null {
 
 interface ScenarioSectionProps {
   title: string;
-  description: string;
   runs: AsyncVsSyncRun[];
 }
 
-function ScenarioSection({ title, description, runs }: ScenarioSectionProps) {
+function ScenarioSection({ title, runs }: ScenarioSectionProps) {
   const maxRow = useMemo(() => maxRun(runs), [runs]);
   const chartData = runs.map((r) => ({
     name: String(r.fileCount),
@@ -97,7 +105,6 @@ function ScenarioSection({ title, description, runs }: ScenarioSectionProps) {
     <div className="space-y-6">
       <div>
         <h3 className="text-sm font-semibold text-foreground mb-1">{title}</h3>
-        <p className="text-xs text-muted-foreground mb-3">{description}</p>
         <h4 className="text-xs font-semibold text-foreground mb-3 uppercase tracking-wider">
           Metrics (highest file count: {maxRow.fileCount})
         </h4>
@@ -115,8 +122,8 @@ function ScenarioSection({ title, description, runs }: ScenarioSectionProps) {
             icon={<Zap className="w-4 h-4" />}
           />
           <MetricCard
-            label="Speedup (sync ÷ async)"
-            value={formatSpeedup(maxRow.syncMs, maxRow.asyncMs)}
+            label="Async average"
+            value={formatAsyncAverage(maxRow.syncMs, maxRow.asyncMs)}
             unit=""
             icon={<MemoryStick className="w-4 h-4" />}
           />
@@ -260,13 +267,13 @@ export function AsyncVsSyncResults() {
         {(result.meta.nodeVersion != null || result.meta.repeatsPerPointCached != null) &&
           result.meta.repeatsPerPointUnique != null && <span> · </span>}
         {result.meta.repeatsPerPointUnique != null && (
-          <span>unique files: {result.meta.repeatsPerPointUnique} repeat/point</span>
+          <span>unique regions: {result.meta.repeatsPerPointUnique} repeat/point</span>
         )}
         {(result.meta.nodeVersion != null ||
           result.meta.repeatsPerPointCached != null ||
           result.meta.repeatsPerPointUnique != null) &&
           result.meta.fileSizeBytes != null && <span> · </span>}
-        {result.meta.fileSizeBytes != null && <span>{result.meta.fileSizeBytes} byte files</span>}
+        {result.meta.fileSizeBytes != null && <span>cached file {result.meta.fileSizeBytes} B</span>}
       </p>
     ) : null;
 
@@ -276,7 +283,7 @@ export function AsyncVsSyncResults() {
         <div className="space-y-4">
           <p className="text-muted-foreground">
             Run the experiment locally and upload the JSON results to visualize both scenarios (cached same-file reads
-            and many unique files, one read each).
+            and strided offset reads that simulate cold regions).
           </p>
           <label
             htmlFor={inputId}
@@ -325,13 +332,11 @@ export function AsyncVsSyncResults() {
 
           <ScenarioSection
             title="Same file, cached (N reads of one path)"
-            description={result.cachedSameFile.description}
             runs={result.cachedSameFile.runs}
           />
 
           <ScenarioSection
-            title="Many unique files (one read per file)"
-            description={result.uniqueFiles.description}
+            title="Unique regions (one backing file)"
             runs={result.uniqueFiles.runs}
           />
 

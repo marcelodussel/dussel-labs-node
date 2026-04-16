@@ -6,12 +6,23 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "benchmark:event-loop": "tsx scripts/event-loop-benchmark.ts",
+    "benchmark:event-loop-single": "tsx scripts/event-loop-benchmark-single.ts",
+    "benchmark:async-vs-sync": "tsx scripts/async-vs-sync-benchmark.ts",
+    "benchmark:async-vs-sync-buffered": "tsx scripts/async-vs-sync-benchmark-buffered.ts",
+    "benchmark:cpu-bound": "tsx scripts/cpu-bound-benchmark.ts",
+    "benchmark:cpu-bound-new": "tsx scripts/cpu-bound-benchmark-new.ts"
   },
   "dependencies": {
+    "@ecosy/next-themes": "^0.4.6",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.8.0",
     "next": "16.2.3",
     "react": "19.2.4",
-    "react-dom": "19.2.4"
+    "react-dom": "19.2.4",
+    "recharts": "^3.8.1",
+    "tailwind-merge": "^3.5.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -21,6 +32,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.3",
     "tailwindcss": "^4",
+    "tsx": "^4.21.0",
     "typescript": "^5"
   }
 }

@@ -1,62 +1,60 @@
 {
   "name": "async-vs-sync",
   "cachedSameFile": {
-    "description": "One file in the OS page cache; N reads of the same path (sync sequential vs async concurrent).",
     "runs": [
       {
         "fileCount": 10,
-        "syncMs": 0.0992,
-        "asyncMs": 0.9965
+        "syncMs": 0.1683,
+        "asyncMs": 1.1393
       },
       {
         "fileCount": 50,
-        "syncMs": 0.4506,
-        "asyncMs": 4.4571
+        "syncMs": 0.6346,
+        "asyncMs": 11.0559
       },
       {
         "fileCount": 100,
-        "syncMs": 0.6991,
-        "asyncMs": 18.1301
+        "syncMs": 0.9705,
+        "asyncMs": 18.4277
       },
       {
         "fileCount": 500,
-        "syncMs": 4.5928,
-        "asyncMs": 56.6022
+        "syncMs": 7.544,
+        "asyncMs": 47.985
       },
       {
         "fileCount": 1000,
-        "syncMs": 9.0181,
-        "asyncMs": 96.447
+        "syncMs": 11.3367,
+        "asyncMs": 93.9766
       }
     ]
   },
   "uniqueFiles": {
-    "description": "N unique files; exactly one read per file (sync sequential vs async concurrent).",
     "runs": [
       {
         "fileCount": 10,
-        "syncMs": 0.0833,
-        "asyncMs": 1.9508
+        "syncMs": 7.2352,
+        "asyncMs": 9.1658
       },
       {
         "fileCount": 50,
-        "syncMs": 0.3733,
-        "asyncMs": 7.3589
+        "syncMs": 31.8149,
+        "asyncMs": 33.3623
       },
       {
         "fileCount": 100,
-        "syncMs": 0.6511,
-        "asyncMs": 7.557
+        "syncMs": 51.2742,
+        "asyncMs": 40.3567
       },
       {
         "fileCount": 500,
-        "syncMs": 3.5259,
-        "asyncMs": 41.05
+        "syncMs": 245.9381,
+        "asyncMs": 133.9741
       },
       {
         "fileCount": 1000,
-        "syncMs": 6.9217,
-        "asyncMs": 88.9642
+        "syncMs": 418.7489,
+        "asyncMs": 250.6776
       }
     ]
   },
@@ -64,6 +62,7 @@
     "nodeVersion": "v24.7.0",
     "repeatsPerPointCached": 3,
     "repeatsPerPointUnique": 1,
-    "fileSizeBytes": 8192
+    "fileSizeBytes": 16384,
+    "uniqueHttpConcurrency": 25
   }
 }

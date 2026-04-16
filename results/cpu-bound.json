@@ -1,0 +1,67 @@
+{
+  "name": "cpu-bound",
+  "byInputSize": {
+    "runs": [
+      {
+        "limit": 200000,
+        "mainMs": 0.616,
+        "workerMs": 100.9078,
+        "warmWorkerMs": 0.6549
+      },
+      {
+        "limit": 500000,
+        "mainMs": 1.4544,
+        "workerMs": 101.3823,
+        "warmWorkerMs": 1.5181
+      },
+      {
+        "limit": 1500000,
+        "mainMs": 4.7781,
+        "workerMs": 97.5461,
+        "warmWorkerMs": 4.9532
+      },
+      {
+        "limit": 4000000,
+        "mainMs": 14.8289,
+        "workerMs": 108.4124,
+        "warmWorkerMs": 16.8619
+      },
+      {
+        "limit": 10000000,
+        "mainMs": 42.4085,
+        "workerMs": 134.9854,
+        "warmWorkerMs": 41.1382
+      }
+    ]
+  },
+  "scaling": {
+    "sieveLimit": 4000000,
+    "iterations": 30,
+    "sequentialMainMs": 476.3441,
+    "points": [
+      {
+        "workerCount": 1,
+        "wallMs": 624.4903
+      },
+      {
+        "workerCount": 2,
+        "wallMs": 365.2668
+      },
+      {
+        "workerCount": 4,
+        "wallMs": 267.5829
+      },
+      {
+        "workerCount": 8,
+        "wallMs": 291.2743
+      }
+    ]
+  },
+  "meta": {
+    "nodeVersion": "v24.7.0",
+    "repeatsPerPoint": 3,
+    "coldWorkerPattern": "spawn_per_run",
+    "scalingPoolPattern": "persistent_workers",
+    "cpuCores": 12
+  }
+}
