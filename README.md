@@ -94,7 +94,7 @@ The experiments are designed around this reality: warmup phases, averaged repeat
 Clone the repository and install dependencies:
 
 ```bash
-git clone https://github.com/marcelodussel/node-performance-lab
+git clone git@github.com:marcelodussel/dussel-labs-node.git
 cd node-performance-lab
 pnpm install
 ```
