@@ -49,7 +49,7 @@ const experiments = [
       "CPU-heavy work blocks the event loop. Worker threads give each heavy job its own V8 isolate and its own thread. Let's explore how spawning costs and scaling ceiling affect performance.",
     whatYoullLearn: [
       "Why cold-spawning a worker per task is almost always the wrong pattern",
-      "Why warm workers usually match (but don't beat) the main thread: IPC round-trip cost sets the floor",
+      "Why warm workers can match the main thread: IPC round-trip cost",
       "How memory-bandwidth saturation caps scaling before CPU does, even with more cores",
     ],
     keyConcepts: "V8 isolate · IPC overhead · worker pool · memory-bound vs. CPU-bound · Amdahl's law",
