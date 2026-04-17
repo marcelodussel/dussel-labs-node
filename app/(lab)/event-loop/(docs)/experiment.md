@@ -53,9 +53,7 @@ Additionally:
 
 ## Methodology
 
-### 1. Measuring ordering
-
-#### Experiment Script
+### Experiment Script
 
 To test the hypothesis, start with a minimal setup using console.log.
 
@@ -68,24 +66,28 @@ To test the hypothesis, start with a minimal setup using console.log.
 function runOneIteration(): void {
     let tBlockEnd = 0;
 
-    setTimeout(() => console.log("setTimeout", performance.now() - tBlockEnd), 0);
-    setImmediate(() => console.log("setImmediate", performance.now() - tBlockEnd));
-    process.nextTick(() => console.log("nextTick", performance.now() - tBlockEnd));
-    Promise.resolve().then(() => console.log("promise", performance.now() - tBlockEnd));
+    // Register the callbacks from a fresh macrotask tick.
+    // This avoids scheduling them from the middle of an `await` continuation (microtask flush).
+    setImmediate(() => {
+        setTimeout(() => console.log("setTimeout", performance.now() - tBlockEnd), 0);
+        setImmediate(() => console.log("setImmediate", performance.now() - tBlockEnd));
+        process.nextTick(() => console.log("nextTick", performance.now() - tBlockEnd));
+        Promise.resolve().then(() => console.log("promise", performance.now() - tBlockEnd));
 
-    const start = Date.now();
-    while (Date.now() - start < 100) {
-        /* simulate blocking work */
-    }
+        const start = Date.now();
+        while (Date.now() - start < 100) {
+            /* simulate blocking work */
+        }
 
-    tBlockEnd = performance.now();
-    console.log("end", tBlockEnd);
+        tBlockEnd = performance.now();
+        console.log("end", tBlockEnd);
+    });
 }
 ```
 
 You can run this locally with `pnpm run benchmark:event-loop-single`.
 
-#### What this shows
+### What this shows
 
 - All callbacks are scheduled before the blocking loop
 - None execute until after the loop finishes
@@ -93,7 +95,7 @@ You can run this locally with `pnpm run benchmark:event-loop-single`.
 
 ---
 
-### 2. Core Concepts to build the final experiment
+### Core Concepts to build the final experiment
 
 The goal is to move from a simple `console.log` experiment to something **reliable**.
 
@@ -180,47 +182,85 @@ This gives us:
 
 ---
 
-#### 4) Running iterations sequentially with Async/Await
+#### 4) Running iterations sequentially with Async/Await and averaging
 
-Each iteration returns a Promise, so we can use:
+The benchmark runs iterations sequentially by awaiting each Promise, and then computes an average from the sum.
 
 ```ts
-const delays = await runOneIteration();
+const ITERATIONS = 50;
+const LABEL_ORDER = ["nextTick", "promise", "setImmediate", "setTimeout"] as const;
+
+for (let i = 0; i < ITERATIONS; i++) {
+  const delays = await runOneIteration();
+
+  for (const label of LABEL_ORDER) {
+    sums[label] += delays[label];
+  }
+}
+
+const average = sums[label] / ITERATIONS;
 ```
 
 This ensures:
 
 - one iteration completes before the next starts
 - no overlap between runs
-- more consistent measurements
+- averages reduce noise and produce more stable results
 
 ---
 
-#### 5) Averaging multiple runs
+#### 5) Ensuring correct microtask ordering
 
-And finally we:
+The scheduling of all four callbacks must happen from a **fresh event loop tick**. If it doesn't, `process.nextTick` fires after Promise callbacks instead of before them.
 
-1. Run the experiment multiple times (e.g., 50 iterations)
-2. Sum the results for each task
-3. Divide by the number of iterations
-
-Example idea:
+Observe how runOneIteration is called:
 
 ```ts
-sums[label] += delays[label];
+async function main() {
+  const delays = await runOneIteration();
+}
 ```
 
-Then:
+Because of await, **the continuation of main runs inside the microtask queue**. That means the body of runOneIteration executes during an ongoing microtask flush. If you schedule both `Promise.then` and `process.nextTick` from within that context:
+
+- `Promise.then` is appended to the **current microtask flush** and runs immediately
+- `process.nextTick` is processed only **after the microtask queue is empty**, at the start of the next tick
+
+Result: Promise appears to have higher priority than nextTick.
+
+The fix is to register all four callbacks from a genuine synchronous tick. Wrapping the body of `runOneIteration` in a `setTimeout` achieves this:
 
 ```ts
-average = sums[label] / ITERATIONS;
+function runOneIteration(): Promise<IterationResult> {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      // schedule all four in a fresh tick
+      process.nextTick(() => finish("nextTick"));
+      Promise.resolve().then(() => finish("promise"));
+      setImmediate(() => finish("setImmediate"));
+      setTimeout(() => finish("setTimeout"), 0);
+
+      const start = performance.now();
+      while (performance.now() - start < BLOCK_MS) {}
+      tBlockEnd = performance.now();
+    }, 0);
+  });
+}
 ```
 
-This reduces noise and gives a more stable result.
+**Why `setTimeout` and not `setImmediate` as the wrapper?**
+
+Both guarantee a fresh tick, but they sit in different event loop phases.
+
+`setImmediate` runs in the **check phase**. Any new `setImmediate` registered from within a check-phase callback is queued for the *next* check phase, adding an extra loop iteration and inflating its measured delay.
+
+`setTimeout(..., 0)` runs in the **timers phase**. A new `setTimeout` registered from the check phase is picked up in the next timers phase, which follows immediately after check in the same loop, without that extra delay.
+
+Using `setTimeout` avoids introducing artificial latency and keeps the comparison fair.
 
 ---
 
-### 3. Final Experiment Implementation
+### Final Experiment Implementation
 
 #### Single iteration
 
@@ -239,15 +279,18 @@ function runOneIteration(): Promise<Record<Label, number>> {
       }
     };
 
-    setTimeout(() => finish("setTimeout"), 0);
-    setImmediate(() => finish("setImmediate"));
-    process.nextTick(() => finish("nextTick"));
-    Promise.resolve().then(() => finish("promise"));
+    // Fresh macrotask tick — see methodology 5 (`scripts/event-loop-benchmark.ts` uses the same pattern).
+    setTimeout(() => {
+      setTimeout(() => finish("setTimeout"), 0);
+      setImmediate(() => finish("setImmediate"));
+      process.nextTick(() => finish("nextTick"));
+      Promise.resolve().then(() => finish("promise"));
 
-    const start = Date.now();
-    while (Date.now() - start < 100) {}
+      const start = performance.now();
+      while (performance.now() - start < 100) {}
 
-    tBlockEnd = performance.now();
+      tBlockEnd = performance.now();
+    }, 0);
   });
 }
 ```
@@ -256,12 +299,18 @@ function runOneIteration(): Promise<Record<Label, number>> {
 
 ```ts
 async function main(): Promise<void> {
+  const WARMUP_ITERATIONS = 10;
   const sums: Record<Label, number> = {
     nextTick: 0,
     promise: 0,
     setImmediate: 0,
     setTimeout: 0,
   };
+
+  // Warmup: discard a few runs so cold-start costs don't skew the mean.
+  for (let i = 0; i < WARMUP_ITERATIONS; i++) {
+    await runOneIteration();
+  }
 
   for (let i = 0; i < ITERATIONS; i++) {
     const delays = await runOneIteration();
@@ -277,7 +326,7 @@ async function main(): Promise<void> {
 }
 ```
 
-### 4. Expected Results
+### Expected Results
 
 - `nextTick` → first
 - `promise` → second
@@ -294,6 +343,11 @@ pnpm run benchmark:event-loop
 ```
 
 This will generate a result file at `results/event-loop.json`.
+
+The output includes two parts:
+
+- **`runs`**: averaged delay per task (used for the bar chart)
+- **`series`**: per-iteration delay points used for the warmup + timed line graphs
 
 ---
 
@@ -327,31 +381,39 @@ to a smaller value (e.g., `10ms`, `1ms`).
 - Ordering remains the same
 - Variability may increase as timings get closer
 
-### 2) Remove the blocking loop entirely
-
-Delete the `while` loop.
-
-**What to observe:**
-
-- Delays become near-zero
-- Ordering is still preserved
-- Differences between mechanisms become harder to measure
-
-### 3) Increase the number of iterations
+### 2) Change the scheduling wrapper
 
 Change:
 
 ```ts
-const ITERATIONS = 50;
+setImmediate(() => {
+  process.nextTick(() => finish("nextTick"));
+  // ...
+});
 ```
 
-to a higher value (e.g., `200`).
+Remove the `setTimeout` wrapper. What happens? Then replace it with `setImmediate`.
 
 **What to observe:**
 
-- Averages stabilize
-- Outliers have less impact
-- Results become more consistent
+- Does Promise run before nextTick?
+- Does setImmediate appear artificially delayed?
+
+### 3) Reduce the number of warmup iterations
+
+Change:
+
+```ts
+const WARMUP_ITERATIONS = 10;
+```
+
+to a smaller value (e.g., `1`, `5`).
+
+**What to observe:**
+
+- Does the average change?
+- What is a good value for warmup iterations?
+- What is the minimum number to remove most cold-start effects?
 
 ### 4) Add more microtasks
 

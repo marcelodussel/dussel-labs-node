@@ -193,3 +193,15 @@
     @apply bg-background text-foreground font-sans antialiased;
   }
 }
+
+/* Shiki emits its own <pre class="shiki"> with inline styles. We keep the lab
+   design tokens (bg-code-bg, padding, typography) as the source of truth. */
+.shiki-wrapper .shiki {
+  background: transparent !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+.shiki-wrapper .shiki code {
+  font-family: var(--font-mono) !important;
+}

@@ -5,6 +5,7 @@ import { useCallback, useMemo, useState } from "react";
 import { ExperimentChart } from "@/components/lab/experiment-chart";
 import { ExperimentSection } from "@/components/lab/experiment-section";
 import { MetricCard } from "@/components/lab/metric-card";
+import { validateJsonUpload } from "@/components/lab/upload-guards";
 import { cn } from "@/lib/utils";
 
 export interface CpuBoundByInputRow {
@@ -129,12 +130,14 @@ interface ByInputSectionProps {
 function ByInputSection({ runs }: ByInputSectionProps) {
   const maxRow = useMemo(() => maxByInputRow(runs), [runs]);
   const minRow = useMemo(() => minByInputRow(runs), [runs]);
-  const chartData = runs.map((r) => ({
-    name: `${r.limit}`,
+  const sortedRuns = useMemo(() => [...runs].sort((a, b) => a.limit - b.limit), [runs]);
+  const chartData = sortedRuns.map((r) => ({
+    limit: r.limit,
     main: r.mainMs,
     worker: r.workerMs,
     warmWorker: r.warmWorkerMs,
   }));
+  const xTicks = useMemo(() => sortedRuns.map((r) => r.limit), [sortedRuns]);
 
   if (!maxRow || !minRow) return null;
 
@@ -170,6 +173,10 @@ function ByInputSection({ runs }: ByInputSectionProps) {
         <ExperimentChart
           type="line"
           data={chartData}
+          xKey="limit"
+          xType="number"
+          xDomain={["dataMin", "dataMax"]}
+          xTicks={xTicks}
           dataKeys={[
             { key: "main", color: "teal", label: "Main thread (ms)" },
             { key: "worker", color: "purple", label: "Cold worker (ms)" },
@@ -350,6 +357,12 @@ export function CpuBoundResults() {
 
   const processFile = useCallback(
     async (file: File) => {
+      const guardError = validateJsonUpload(file);
+      if (guardError) {
+        setError(guardError);
+        setResult(null);
+        return;
+      }
       try {
         const text = await readFileAsText(file);
         processText(text);

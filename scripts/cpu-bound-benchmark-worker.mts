@@ -37,7 +37,6 @@ const data = workerData as WorkerData;
 if (data.mode === "cold") {
   primeSieve(data.sieveLimit);
   parentPort!.postMessage({ type: "done" } satisfies ColdResponse);
-  process.exit(0);
 }
 
 // Persistent pool worker: run one job per message.

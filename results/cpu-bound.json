@@ -3,57 +3,57 @@
   "byInputSize": {
     "runs": [
       {
-        "limit": 200000,
-        "mainMs": 0.616,
-        "workerMs": 100.9078,
-        "warmWorkerMs": 0.6549
+        "limit": 100000,
+        "mainMs": 0.2485,
+        "workerMs": 83.9754,
+        "warmWorkerMs": 0.5842
       },
       {
-        "limit": 500000,
-        "mainMs": 1.4544,
-        "workerMs": 101.3823,
-        "warmWorkerMs": 1.5181
+        "limit": 800000,
+        "mainMs": 2.2736,
+        "workerMs": 84.6391,
+        "warmWorkerMs": 2.305
       },
       {
-        "limit": 1500000,
-        "mainMs": 4.7781,
-        "workerMs": 97.5461,
-        "warmWorkerMs": 4.9532
+        "limit": 2000000,
+        "mainMs": 6.6673,
+        "workerMs": 93.0095,
+        "warmWorkerMs": 7.3999
       },
       {
-        "limit": 4000000,
-        "mainMs": 14.8289,
-        "workerMs": 108.4124,
-        "warmWorkerMs": 16.8619
+        "limit": 5000000,
+        "mainMs": 19.8481,
+        "workerMs": 106.628,
+        "warmWorkerMs": 20.4163
       },
       {
         "limit": 10000000,
-        "mainMs": 42.4085,
-        "workerMs": 134.9854,
-        "warmWorkerMs": 41.1382
+        "mainMs": 39.1838,
+        "workerMs": 140.6455,
+        "warmWorkerMs": 41.7641
       }
     ]
   },
   "scaling": {
-    "sieveLimit": 4000000,
-    "iterations": 30,
-    "sequentialMainMs": 476.3441,
+    "sieveLimit": 2000000,
+    "iterations": 60,
+    "sequentialMainMs": 396.4683,
     "points": [
       {
         "workerCount": 1,
-        "wallMs": 624.4903
+        "wallMs": 518.3347
       },
       {
         "workerCount": 2,
-        "wallMs": 365.2668
+        "wallMs": 363.2638
       },
       {
         "workerCount": 4,
-        "wallMs": 267.5829
+        "wallMs": 262.6246
       },
       {
         "workerCount": 8,
-        "wallMs": 291.2743
+        "wallMs": 245.07
       }
     ]
   },

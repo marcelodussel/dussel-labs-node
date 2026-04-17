@@ -198,43 +198,45 @@ async function measurePooledWallMs(
 
   try {
     await Promise.all(workers.map((w) => workerLoop(w))); // Parallelize the worker loop for each worker
+    // Stop the clock before teardown: terminate() scales with pool size and is not part of "batch finished"
+    return performance.now() - t0;
   } finally {
     await Promise.all(workers.map((w) => w.terminate())); // Terminate the workers
   }
-
-  return performance.now() - t0;
 }
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
   const REPEATS_PER_POINT = 3; // Number of times to repeat the measurement for each input size
-  //const LIMITS = [200_000, 500_000, 1_000_000, 1_500_000, 2_000_000] as const; // Input sizes to test
-  const LIMITS = [200_000, 500_000, 1_500_000, 4_000_000, 10_000_000] as const; // Input sizes to heavier test
+  //const LIMITS = [10_000, 80_000, 200_000, 500_000, 1_000_000] as const; // Input sizes to test
+  const LIMITS = [100_000, 800_000, 2_000_000, 5_000_000, 10_000_000] as const; // Input sizes to heavier test
   // Warmup variables
-  const WARMUP_COLD_RUNS = 2; // Number of times to run the cold worker for each input size
+  const WARMUP_COLD_RUNS = 10; // Cold spawns at WARMUP_LIMIT before any by-input-size timing (OS page cache + loader)
   const WARMUP_POOL_RUN = true; // Whether to run the warmup pool run
   const WARMUP_SETTLE_MS = 50; // Time to wait after the warmup to settle the system
   const WARMUP_WARM_WORKER_RUNS = 2; // Warmup runs inside a persistent worker before timing
   const WARMUP_MAIN_RUNS = WARMUP_WARM_WORKER_RUNS; // Symmetric warmup runs on main before timing
 
   // Scaling variables
-  const SCALING_SIEVE_LIMIT = 4_000_000; // Input size to test for scaling
+  const SCALING_SIEVE_LIMIT = 2_000_000; // Input size to test for scaling
   const SCALING_ITERATIONS = 60; // Number of iterations to test for scaling
 
   const byInputRuns: ByInputSizeRow[] = [];
 
+  // One-time warmup: OS page cache for the worker script and Node.js module loader overhead
+  // are process-wide, so we only need to pay this cost once. Each cold worker is a fresh V8
+  // isolate, so no JIT/heap state carries between iterations regardless — running this per
+  // `limit` provided no additional benefit. Use the smallest limit to keep warmup cheap.
+  const WARMUP_LIMIT = LIMITS[0];
+  for (let i = 0; i < WARMUP_COLD_RUNS; i++) {
+    await runColdWorkerOnce(WARMUP_LIMIT);
+  }
+  if (WARMUP_SETTLE_MS > 0) {
+    await new Promise((resolve) => setTimeout(resolve, WARMUP_SETTLE_MS));
+  }
+
   for (const limit of LIMITS) {
-
-    // Let the OS pre-cache the worker script on disk and amortize any one-time Node.js module loader overhead
-    for (let i = 0; i < WARMUP_COLD_RUNS; i++) {
-      await runColdWorkerOnce(limit);
-    }
-    // Wait for the system to settle
-    if (WARMUP_SETTLE_MS > 0) {
-      await new Promise((resolve) => setTimeout(resolve, WARMUP_SETTLE_MS));
-    }
-
     // Main measurements
     const mainSamples: number[] = []; // Array to store the results for each input size
     for (let i = 0; i < WARMUP_MAIN_RUNS; i++) primeSieve(limit); // Warm the main thread symmetrically with the warm-worker pre-runs.

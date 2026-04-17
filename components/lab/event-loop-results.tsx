@@ -5,6 +5,7 @@ import { useCallback, useState } from "react";
 import { ExperimentChart } from "@/components/lab/experiment-chart";
 import { ExperimentSection } from "@/components/lab/experiment-section";
 import { MetricCard } from "@/components/lab/metric-card";
+import { validateJsonUpload } from "@/components/lab/upload-guards";
 import { cn } from "@/lib/utils";
 
 export interface EventLoopRun {
@@ -15,9 +16,24 @@ export interface EventLoopRun {
 export interface EventLoopResult {
   name: "event-loop";
   runs: EventLoopRun[];
+  series: {
+    iterationCount: number;
+    warmupCount: number;
+    labels: readonly string[];
+    points: Array<{
+      iteration: number;
+      phase: "warmup" | "timed";
+      nextTick: number;
+      promise: number;
+      setImmediate: number;
+      setTimeout: number;
+    }>;
+  };
   meta?: {
     nodeVersion?: string;
     iterations?: number;
+    warmupIterations?: number;
+    blockMs?: number;
   };
 }
 
@@ -33,6 +49,23 @@ function isEventLoopResult(data: unknown): data is EventLoopResult {
     const r = item as Record<string, unknown>;
     if (typeof r.label !== "string") return false;
     if (typeof r.delayMs !== "number" || !Number.isFinite(r.delayMs)) return false;
+  }
+
+  if (o.series === null || typeof o.series !== "object") return false;
+  const s = o.series as Record<string, unknown>;
+  if (typeof s.iterationCount !== "number" || !Number.isFinite(s.iterationCount) || s.iterationCount <= 0) return false;
+  if (typeof s.warmupCount !== "number" || !Number.isFinite(s.warmupCount) || s.warmupCount < 0) return false;
+  if (!Array.isArray(s.labels) || s.labels.some((x) => typeof x !== "string")) return false;
+  if (!Array.isArray(s.points)) return false;
+  if (s.points.length !== s.iterationCount + s.warmupCount) return false;
+  for (const item of s.points) {
+    if (item === null || typeof item !== "object") return false;
+    const p = item as Record<string, unknown>;
+    if (typeof p.iteration !== "number" || !Number.isFinite(p.iteration) || p.iteration <= 0) return false;
+    if (p.phase !== "warmup" && p.phase !== "timed") return false;
+    for (const key of ["nextTick", "promise", "setImmediate", "setTimeout"] as const) {
+      if (typeof p[key] !== "number" || !Number.isFinite(p[key] as number)) return false;
+    }
   }
   return true;
 }
@@ -71,6 +104,12 @@ export function EventLoopResults() {
 
   const processFile = useCallback(
     async (file: File) => {
+      const guardError = validateJsonUpload(file);
+      if (guardError) {
+        setError(guardError);
+        setResult(null);
+        return;
+      }
       try {
         const text = await readFileAsText(file);
         processText(text);
@@ -114,6 +153,28 @@ export function EventLoopResults() {
   };
 
   const chartData = result?.runs.map((r) => ({ name: r.label, delayMs: r.delayMs })) ?? [];
+  const warmupIterations = result?.series.warmupCount ?? 0;
+  const warmupData =
+    result?.series.points
+      .filter((p) => p.phase === "warmup")
+      .map((p) => ({
+        name: String(p.iteration),
+        nextTick: p.nextTick,
+        promise: p.promise,
+        setImmediate: p.setImmediate,
+        setTimeout: p.setTimeout,
+      })) ?? [];
+
+  const timedData =
+    result?.series.points
+      .filter((p) => p.phase === "timed")
+      .map((p) => ({
+        name: String(p.iteration - warmupIterations),
+        nextTick: p.nextTick,
+        promise: p.promise,
+        setImmediate: p.setImmediate,
+        setTimeout: p.setTimeout,
+      })) ?? [];
 
   const inputId = "event-loop-json-upload";
 
@@ -194,11 +255,24 @@ export function EventLoopResults() {
                 xLabel="Task type"
                 yLabel="Delay (ms)"
               />
-              {result.meta && (result.meta.nodeVersion != null || result.meta.iterations != null) && (
+              {result.meta &&
+                (result.meta.nodeVersion != null ||
+                  result.meta.iterations != null ||
+                  result.meta.warmupIterations != null ||
+                  result.meta.blockMs != null) && (
                 <p className="mt-3 text-xs text-muted-foreground font-mono">
                   {result.meta.nodeVersion != null && <span>Node {result.meta.nodeVersion}</span>}
-                  {result.meta.nodeVersion != null && result.meta.iterations != null && <span> · </span>}
+                  {result.meta.nodeVersion != null &&
+                    (result.meta.iterations != null ||
+                      result.meta.warmupIterations != null ||
+                      result.meta.blockMs != null) && <span> · </span>}
                   {result.meta.iterations != null && <span>{result.meta.iterations} iterations</span>}
+                  {result.meta.iterations != null && result.meta.warmupIterations != null && <span> (</span>}
+                  {result.meta.warmupIterations != null && <span>{result.meta.warmupIterations} warmup</span>}
+                  {result.meta.iterations != null && result.meta.warmupIterations != null && <span>)</span>}
+                  {(result.meta.iterations != null || result.meta.warmupIterations != null) &&
+                    result.meta.blockMs != null && <span> · </span>}
+                  {result.meta.blockMs != null && <span>{result.meta.blockMs}ms block</span>}
                 </p>
               )}
             </div>
@@ -227,6 +301,42 @@ export function EventLoopResults() {
                   </tbody>
                 </table>
               </div>
+            </div>
+
+            <div>
+              <h3 className="text-sm font-semibold text-foreground mb-3">Warmup iterations</h3>
+              <p className="text-xs text-muted-foreground mb-3">
+                Per-iteration execution delay (ms) during warmup. These runs are discarded from the averages above.
+              </p>
+              <ExperimentChart
+                type="line"
+                data={warmupData}
+                dataKeys={[
+                  { key: "nextTick", color: "purple", label: "nextTick" },
+                  { key: "promise", color: "purple-light", label: "promise" },
+                  { key: "setImmediate", color: "teal", label: "setImmediate" },
+                  { key: "setTimeout", color: "orange", label: "setTimeout" },
+                ]}
+                xLabel="Iteration"
+                yLabel="Delay (ms)"
+              />
+            </div>
+
+            <div>
+              <h3 className="text-sm font-semibold text-foreground mb-3">Timed iterations</h3>
+              <p className="text-xs text-muted-foreground mb-3">Per-iteration execution delay (ms) for the timed runs.</p>
+              <ExperimentChart
+                type="line"
+                data={timedData}
+                dataKeys={[
+                  { key: "nextTick", color: "purple", label: "nextTick" },
+                  { key: "promise", color: "purple-light", label: "promise" },
+                  { key: "setImmediate", color: "teal", label: "setImmediate" },
+                  { key: "setTimeout", color: "orange", label: "setTimeout" },
+                ]}
+                xLabel="Iteration"
+                yLabel="Delay (ms)"
+              />
             </div>
           </div>
       )}

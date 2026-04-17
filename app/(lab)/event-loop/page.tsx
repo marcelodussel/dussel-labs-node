@@ -6,18 +6,22 @@ import { KeyInsight } from "@/components/lab/key-insight";
 const codeExperimentScript = `function runOneIteration(): void {
     let tBlockEnd = 0;
 
-    setTimeout(() => console.log("setTimeout", performance.now() - tBlockEnd), 0);
-    setImmediate(() => console.log("setImmediate", performance.now() - tBlockEnd));
-    process.nextTick(() => console.log("nextTick", performance.now() - tBlockEnd));
-    Promise.resolve().then(() => console.log("promise", performance.now() - tBlockEnd));
+    // Register the callbacks from a fresh macrotask tick.
+    // This avoids scheduling them from the middle of an \`await\` continuation (microtask flush).
+    setTimeout(() => {
+        setTimeout(() => console.log("setTimeout", performance.now() - tBlockEnd), 0);
+        setImmediate(() => console.log("setImmediate", performance.now() - tBlockEnd));
+        process.nextTick(() => console.log("nextTick", performance.now() - tBlockEnd));
+        Promise.resolve().then(() => console.log("promise", performance.now() - tBlockEnd));
 
-    const start = Date.now();
-    while (Date.now() - start < 100) {
-        /* simulate blocking work */
-    }
+        const start = Date.now();
+        while (Date.now() - start < 100) {
+            /* simulate blocking work */
+        }
 
-    tBlockEnd = performance.now();
-    console.log("end", tBlockEnd);
+        tBlockEnd = performance.now();
+        console.log("end", tBlockEnd);
+    }, 0);
 }`;
 
 const codeRunOneIteration = `function runOneIteration(): Promise<Record<Label, number>> {
@@ -34,25 +38,33 @@ const codeRunOneIteration = `function runOneIteration(): Promise<Record<Label, n
       }
     };
 
-    setTimeout(() => finish("setTimeout"), 0);
-    setImmediate(() => finish("setImmediate"));
-    process.nextTick(() => finish("nextTick"));
-    Promise.resolve().then(() => finish("promise"));
+    // Ensure all four callbacks are registered from a fresh macrotask tick.
+    setImmediate(() => {
+      setTimeout(() => finish("setTimeout"), 0);
+      setImmediate(() => finish("setImmediate"));
+      process.nextTick(() => finish("nextTick"));
+      Promise.resolve().then(() => finish("promise"));
 
-    const start = Date.now();
-    while (Date.now() - start < 100) {}
+      const start = performance.now();
+      while (performance.now() - start < 100) {}
 
-    tBlockEnd = performance.now();
+      tBlockEnd = performance.now();
+    }, 0);
   });
 }`;
 
 const codeMainIterations = `async function main(): Promise<void> {
+  const WARMUP_ITERATIONS = 10;
   const sums: Record<Label, number> = {
     nextTick: 0,
     promise: 0,
     setImmediate: 0,
     setTimeout: 0,
   };
+
+  for (let i = 0; i < WARMUP_ITERATIONS; i++) {
+    await runOneIteration();
+  }
 
   for (let i = 0; i < ITERATIONS; i++) {
     const delays = await runOneIteration();
@@ -99,12 +111,39 @@ for (let i = 0; i < ITERATIONS; i++) {
 
 const average = sums[label] / ITERATIONS;`;
 
+const codeCoreAwaitContinuation = `async function main() {
+  const delays = await runOneIteration();
+}`;
+
+const codeMethodology5RunOneIterationFix = `function runOneIteration(): Promise<IterationResult> {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      // schedule all four in a fresh tick
+      process.nextTick(() => finish("nextTick"));
+      Promise.resolve().then(() => finish("promise"));
+      setImmediate(() => finish("setImmediate"));
+      setTimeout(() => finish("setTimeout"), 0);
+
+      const start = performance.now();
+      while (performance.now() - start < BLOCK_MS) {}
+      tBlockEnd = performance.now();
+    }, 0);
+  });
+}`;
+
 const codeExploreWhileBlock = `while (Date.now() - start < 100)`;
 
-const codeExploreIterations = `const ITERATIONS = 50;`;
+const codeExploreSchedulingWrapper = `setImmediate(() => {
+  process.nextTick(() => finish("nextTick"));
+  // ...
+});`;
 
-const codeExploreMicrotasks = `Promise.resolve().then(() => finish("promise-1"));
-Promise.resolve().then(() => finish("promise-2"));`;
+const codeExploreWarmup = `const WARMUP_ITERATIONS = 10;`;
+
+const codeExploreMicrotasks = `Promise.resolve()
+  .then(() => finish("promise-1"));
+Promise.resolve()
+  .then(() => finish("promise-2"));`;
 
 const codeExploreNestedScheduling = `setTimeout(() => {
   Promise.resolve().then(() => finish("nested-promise"));
@@ -132,7 +171,7 @@ export default function EventLoopPage() {
           </p>
           <p>There are different types of queues with different priorities:</p>
           <div className="rounded-lg border border-border bg-card p-4 space-y-3">
-            <h3 className="text-base font-semibold text-foreground tracking-tight">Microtasks (higher priority):</h3>
+            <h3 className="text-base font-semibold text-foreground tracking-tight">Microtasks (higher priority)</h3>
             <ul className="list-disc pl-5 space-y-2">
               <li>
                 <code className="font-mono text-primary text-sm">process.nextTick</code>
@@ -153,7 +192,7 @@ export default function EventLoopPage() {
           </p>
 
           <div className="rounded-lg border border-border bg-card p-4 space-y-3 mb-6">
-            <h3 className="text-base font-semibold text-foreground tracking-tight">Macrotasks (lower priority):</h3>
+            <h3 className="text-base font-semibold text-foreground tracking-tight">Macrotasks (lower priority)</h3>
             <ul className="list-disc pl-5 space-y-2">
               <li>
                 <code className="font-mono text-primary text-sm">setTimeout</code>
@@ -219,7 +258,7 @@ export default function EventLoopPage() {
 
       <hr className="border-border" />
 
-      <ExperimentSection title="Measuring ordering">
+      <ExperimentSection title="Methodology">
         <div className="space-y-6">
           <div>
             <h3 className="text-base font-semibold text-foreground tracking-tight mb-2">Experiment Script</h3>
@@ -362,8 +401,8 @@ export default function EventLoopPage() {
                   4) Running iterations sequentially with Async/Await and averaging
                 </h4>
                 <p className="mb-3">
-                  The benchmark runs iterations sequentially by
-                  awaiting each Promise, and then computes an average from the sum.
+                  The benchmark runs iterations sequentially by awaiting each Promise, and then computes an average from
+                  the sum.
                 </p>
                 <CodeBlock code={codeCoreSequentialIterationsAndAverage} language="typescript" />
                 <p className="mt-3 mb-2">This ensures:</p>
@@ -376,31 +415,79 @@ export default function EventLoopPage() {
 
               <hr className="border-border" />
 
-              {/* <div>
-                <h4 className="text-sm font-semibold text-foreground mb-2">Putting it together</h4>
-                <ul className="list-disc pl-5 space-y-2">
+              <div>
+                <h4 className="text-sm font-semibold text-foreground mb-2">
+                  5) Ensuring correct microtask ordering
+                </h4>
+                <p className="mb-3">
+                  The scheduling of all four callbacks must happen from a{" "}
+                  <strong className="text-foreground">fresh event loop tick</strong>. If it doesn&apos;t,{" "}
+                  <code className="font-mono text-primary text-sm">process.nextTick</code> fires after Promise callbacks
+                  instead of before them.
+                </p>
+                <p className="mb-3">
+                  Observe how <code className="font-mono text-primary text-sm">runOneIteration</code> is called:
+                </p>
+                <CodeBlock code={codeCoreAwaitContinuation} language="typescript" />
+                <p className="mt-3 mb-2">
+                  Because of <code className="font-mono text-primary text-sm">await</code>,{" "}
+                  <strong className="text-foreground">the continuation of main runs inside the microtask queue</strong>
+                  . That means the body of <code className="font-mono text-primary text-sm">runOneIteration</code>{" "}
+                  executes during an ongoing microtask flush. If you schedule both{" "}
+                  <code className="font-mono text-primary text-sm">Promise.then</code> and{" "}
+                  <code className="font-mono text-primary text-sm">process.nextTick</code> from within that context:
+                </p>
+                <ul className="list-disc pl-5 space-y-2 mb-3">
                   <li>
-                    <strong className="text-foreground">Promise</strong> → controls when an iteration ends
+                    <code className="font-mono text-primary text-sm">Promise.then</code> is appended to the{" "}
+                    <strong className="text-foreground">current microtask flush</strong> and runs immediately
                   </li>
                   <li>
-                    <strong className="text-foreground">Pending counter</strong> → ensures all callbacks are completed
-                  </li>
-                  <li>
-                    <strong className="text-foreground">
-                      <code className="font-mono text-primary text-sm">finish</code> function
-                    </strong>{" "}
-                    → organizes and records results consistently
-                  </li>
-                  <li>
-                    <strong className="text-foreground">Async/Await</strong> → prevents overlapping runs
-                  </li>
-                  <li>
-                    <strong className="text-foreground">Multiple iterations + averaging</strong> → improves accuracy
+                    <code className="font-mono text-primary text-sm">process.nextTick</code> is processed only{" "}
+                    <strong className="text-foreground">after the microtask queue is empty</strong>, at the start of the
+                    next tick
                   </li>
                 </ul>
-              </div> */}
+                <p className="mb-3">
+                  Result: Promise appears to have higher priority than{" "}
+                  <code className="font-mono text-primary text-sm">nextTick</code>.
+                </p>
+                <p className="mb-3">
+                  The fix is to register all four callbacks from a genuine synchronous tick.
+                  Wrapping the body of <code className="font-mono text-primary text-sm">runOneIteration</code> in a{" "}
+                  <code className="font-mono text-primary text-sm">setTimeout</code> achieves this:
+                </p>
+                <CodeBlock code={codeMethodology5RunOneIterationFix} language="typescript" />
+                <p className="mt-6 mb-2 font-semibold text-foreground">
+                  Why <code className="font-mono text-primary text-sm">setTimeout</code> and not{" "}
+                  <code className="font-mono text-primary text-sm">setImmediate</code> as the wrapper?
+                </p>
+                <p className="mb-3">
+                  Both guarantee a fresh tick, but they sit in different event loop phases.
+                </p>
+                <p className="mb-3">
+                  <code className="font-mono text-primary text-sm">setImmediate</code> runs in the{" "}
+                  <strong className="text-foreground">check phase</strong>. Any new{" "}
+                  <code className="font-mono text-primary text-sm">setImmediate</code> registered from within a
+                  check-phase callback is queued for the <em>next</em> check phase, adding an extra loop iteration and
+                  inflating its measured delay.
+                </p>
+                <p className="mb-3">
+                  <code className="font-mono text-primary text-sm">setTimeout(..., 0)</code> runs in the{" "}
+                  <strong className="text-foreground">timers phase</strong>. A new{" "}
+                  <code className="font-mono text-primary text-sm">setTimeout</code> registered from the check phase is
+                  picked up in the next timers phase, which follows immediately after check in the same loop, without that
+                  extra delay.
+                </p>
+                <p className="mb-0">
+                  Using <code className="font-mono text-primary text-sm">setTimeout</code> avoids introducing artificial
+                  latency and keeps the comparison fair.
+                </p>
+              </div>
             </div>
           </div>
+
+          <hr className="border-border" />
 
           <div>
             <h3 className="text-base font-semibold text-foreground tracking-tight mb-2">Final Experiment Implementation</h3>
@@ -437,10 +524,21 @@ export default function EventLoopPage() {
       <ExperimentSection title="Running the experiment">
         <p className="mb-3">Run locally:</p>
         <CodeBlock code={runCommand} language="bash" />
-        <p className="mt-3">
+        <p className="mt-3 mb-3">
           This will generate a result file at{" "}
           <code className="font-mono text-primary text-xs">results/event-loop.json</code>.
         </p>
+        <p className="mb-2">The output includes two parts:</p>
+        <ul className="list-disc pl-5 space-y-2">
+          <li>
+            <strong className="text-foreground">Runs</strong>: averaged delay
+            per task (used for the bar chart)
+          </li>
+          <li>
+            <strong className="text-foreground">Series</strong>: per-iteration
+            delay points used for the warmup + timed line graphs
+          </li>
+        </ul>
       </ExperimentSection>
 
       <EventLoopResults />
@@ -459,13 +557,10 @@ export default function EventLoopPage() {
 
       <ExperimentSection title="Explore the Code">
         <div className="space-y-6">
-
-          <h3 className="text-base font-semibold text-foreground tracking-tight mb-2">Purpose</h3>
           <p className="mb-3">
             These variations help you understand how the event loop behaves under different conditions. Each change
             isolates one variable so you can observe its impact.
           </p>
-
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-5">
             <div className="rounded-lg border border-border bg-card p-4 md:p-5 space-y-3 h-full flex flex-col">
@@ -485,28 +580,33 @@ export default function EventLoopPage() {
             </div>
 
             <div className="rounded-lg border border-border bg-card p-4 md:p-5 space-y-3 h-full flex flex-col">
-              <h4 className="text-sm font-semibold text-foreground">2) Remove the blocking loop entirely</h4>
-              <p className="mb-2">Delete the <code className="font-mono text-primary text-sm">while</code> loop.</p>
+              <h4 className="text-sm font-semibold text-foreground">2) Change the scheduling wrapper</h4>
+              <p className="mb-2">Change:</p>
+              <CodeBlock code={codeExploreSchedulingWrapper} language="typescript" />
+              <p className="mb-2">
+                Remove the <code className="font-mono text-primary text-sm">setTimeout</code> wrapper. What happens? Then
+                replace it with <code className="font-mono text-primary text-sm">setImmediate</code>.
+              </p>
               <p className="font-semibold text-foreground mb-2">What to observe:</p>
               <ul className="list-disc pl-5 space-y-2 mb-0">
-                <li>Delays become near-zero</li>
-                <li>Ordering is still preserved</li>
-                <li>Differences between mechanisms become harder to measure</li>
+                <li>Does Promise run before nextTick?</li>
+                <li>Does setImmediate appear artificially delayed?</li>
               </ul>
             </div>
 
             <div className="rounded-lg border border-border bg-card p-4 md:p-5 space-y-3 h-full flex flex-col">
-              <h4 className="text-sm font-semibold text-foreground">3) Increase the number of iterations</h4>
+              <h4 className="text-sm font-semibold text-foreground">3) Reduce the number of warmup iterations</h4>
               <p className="mb-2">Change:</p>
-              <CodeBlock code={codeExploreIterations} language="typescript" />
+              <CodeBlock code={codeExploreWarmup} language="typescript" />
               <p className="mb-2">
-                to a higher value (e.g., <code className="font-mono text-primary text-sm">200</code>).
+                to a smaller value (e.g., <code className="font-mono text-primary text-sm">1</code>,{" "}
+                <code className="font-mono text-primary text-sm">5</code>).
               </p>
               <p className="font-semibold text-foreground mb-2">What to observe:</p>
               <ul className="list-disc pl-5 space-y-2 mb-0">
-                <li>Averages stabilize</li>
-                <li>Outliers have less impact</li>
-                <li>Results become more consistent</li>
+                <li>Does the average change?</li>
+                <li>What is a good value for warmup iterations?</li>
+                <li>What is the minimum number to remove most cold-start effects?</li>
               </ul>
             </div>
 
@@ -549,15 +649,13 @@ export default function EventLoopPage() {
         </div>
       </ExperimentSection>
 
-      <ExperimentSection title="Why Node organizes priority this way">
-        <div className="space-y-6">
-          <p>
-            The priority order reflects intent and system design
-          </p>
+      <ExperimentSection title="Final takeaways">
+        <div className="space-y-4">
+          <p className="mb-3">The priority order reflects intent and system design:</p>
           <div className="rounded-lg border border-border bg-card p-4 space-y-4">
             <div className="space-y-1">
               <code className="font-mono text-primary text-sm">process.nextTick</code>
-              <p className="text-sm pl-0">
+              <p className="text-sm pl-0 mb-0">
                 <span className="text-muted-foreground" aria-hidden>
                   →{" "}
                 </span>
@@ -566,7 +664,7 @@ export default function EventLoopPage() {
             </div>
             <div className="space-y-1">
               <span className="text-sm text-foreground">Promises (microtasks)</span>
-              <p className="text-sm pl-0">
+              <p className="text-sm pl-0 mb-0">
                 <span className="text-muted-foreground" aria-hidden>
                   →{" "}
                 </span>
@@ -574,8 +672,11 @@ export default function EventLoopPage() {
               </p>
             </div>
             <div className="space-y-1">
-              <span className="text-sm text-foreground">Macrotasks (setImmediate, setTimeout)</span>
-              <p className="text-sm pl-0">
+              <span className="text-sm text-foreground">
+                Macrotasks (<code className="font-mono text-primary text-sm">setImmediate</code>,{" "}
+                <code className="font-mono text-primary text-sm">setTimeout</code>)
+              </span>
+              <p className="text-sm pl-0 mb-0">
                 <span className="text-muted-foreground" aria-hidden>
                   →{" "}
                 </span>
@@ -583,12 +684,11 @@ export default function EventLoopPage() {
               </p>
             </div>
           </div>
-        </div>
-      </ExperimentSection>
-
-      <ExperimentSection title="Final takeaway">
-        <div className="space-y-4">
-          <ul className="list-disc pl-5 space-y-2 mb-0">
+          <p className="text-sm text-muted-foreground leading-relaxed mb-3">
+            Each tool exists for a specific reason, and understanding their priority helps avoid subtle bugs and
+            performance issues.
+          </p>
+          <ul className="list-disc pl-5 space-y-3">
             <li>
               Use <strong className="text-foreground">Promises / async-await</strong> for most async logic
             </li>
@@ -597,12 +697,10 @@ export default function EventLoopPage() {
               <code className="font-mono text-primary text-sm">setTimeout</code> to defer work
             </li>
             <li>
-              Use <code className="font-mono text-primary text-sm">process.nextTick</code> carefully, only when you need strict ordering
+              Use <code className="font-mono text-primary text-sm">process.nextTick</code> carefully, only when you
+              need strict ordering
             </li>
           </ul>
-          <p className="text-sm text-muted-foreground leading-relaxed mb-0">
-            Each tool exists for a specific reason, and understanding their priority helps avoid subtle bugs and performance issues.
-          </p>
         </div>
       </ExperimentSection>
 

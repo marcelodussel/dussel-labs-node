@@ -4,28 +4,38 @@
     "runs": [
       {
         "fileCount": 10,
-        "syncMs": 0.1683,
-        "asyncMs": 1.1393
+        "syncMs": 0.1328,
+        "asyncMs": 0.9134
       },
       {
-        "fileCount": 50,
-        "syncMs": 0.6346,
-        "asyncMs": 11.0559
+        "fileCount": 40,
+        "syncMs": 0.217,
+        "asyncMs": 5.4299
       },
       {
-        "fileCount": 100,
-        "syncMs": 0.9705,
-        "asyncMs": 18.4277
+        "fileCount": 90,
+        "syncMs": 0.5246,
+        "asyncMs": 7.1426
       },
       {
-        "fileCount": 500,
-        "syncMs": 7.544,
-        "asyncMs": 47.985
+        "fileCount": 180,
+        "syncMs": 1.0427,
+        "asyncMs": 15.8195
+      },
+      {
+        "fileCount": 340,
+        "syncMs": 1.9288,
+        "asyncMs": 30.9143
+      },
+      {
+        "fileCount": 680,
+        "syncMs": 4.1429,
+        "asyncMs": 60.2588
       },
       {
         "fileCount": 1000,
-        "syncMs": 11.3367,
-        "asyncMs": 93.9766
+        "syncMs": 5.4199,
+        "asyncMs": 86.5756
       }
     ]
   },
@@ -33,36 +43,46 @@
     "runs": [
       {
         "fileCount": 10,
-        "syncMs": 7.2352,
-        "asyncMs": 9.1658
+        "sequentialMs": 10.6131,
+        "concurrentMs": 8.5492
       },
       {
-        "fileCount": 50,
-        "syncMs": 31.8149,
-        "asyncMs": 33.3623
+        "fileCount": 40,
+        "sequentialMs": 26.852,
+        "concurrentMs": 25.7999
       },
       {
-        "fileCount": 100,
-        "syncMs": 51.2742,
-        "asyncMs": 40.3567
+        "fileCount": 90,
+        "sequentialMs": 56.451,
+        "concurrentMs": 38.8875
       },
       {
-        "fileCount": 500,
-        "syncMs": 245.9381,
-        "asyncMs": 133.9741
+        "fileCount": 180,
+        "sequentialMs": 114.5279,
+        "concurrentMs": 63.0645
+      },
+      {
+        "fileCount": 340,
+        "sequentialMs": 149.9341,
+        "concurrentMs": 124.1649
+      },
+      {
+        "fileCount": 680,
+        "sequentialMs": 310.5287,
+        "concurrentMs": 192.7899
       },
       {
         "fileCount": 1000,
-        "syncMs": 418.7489,
-        "asyncMs": 250.6776
+        "sequentialMs": 473.5958,
+        "concurrentMs": 277.568
       }
     ]
   },
   "meta": {
     "nodeVersion": "v24.7.0",
-    "repeatsPerPointCached": 3,
+    "repeatsPerPointCached": 20,
     "repeatsPerPointUnique": 1,
     "fileSizeBytes": 16384,
-    "uniqueHttpConcurrency": 25
+    "uniqueHttpConcurrency": 10
   }
 }

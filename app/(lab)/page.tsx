@@ -5,13 +5,15 @@ import type { ComponentType } from "react";
 import { CodeBlock } from "@/components/lab/code-block";
 import { KeyInsight } from "@/components/lab/key-insight";
 
+type ExperimentHref = "/event-loop" | "/async-vs-sync" | "/cpu-bound";
+
 type Experiment = {
   title: string;
   description: string;
   whatYoullLearn: string[];
   keyConcepts: string;
   icon: ComponentType<{ className?: string }>;
-  href: string;
+  href: ExperimentHref;
 };
 
 const experiments = [
@@ -47,7 +49,7 @@ const experiments = [
       "CPU-heavy work blocks the event loop. Worker threads give each heavy job its own V8 isolate and its own thread. Let's explore how spawning costs and scaling ceiling affect performance.",
     whatYoullLearn: [
       "Why cold-spawning a worker per task is almost always the wrong pattern",
-      "Where the crossover point is: when warm workers finally outperform the main thread",
+      "Why warm workers usually match (but don't beat) the main thread: IPC round-trip cost sets the floor",
       "How memory-bandwidth saturation caps scaling before CPU does, even with more cores",
     ],
     keyConcepts: "V8 isolate · IPC overhead · worker pool · memory-bound vs. CPU-bound · Amdahl's law",

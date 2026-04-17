@@ -128,26 +128,29 @@ The three columns are designed to answer three separate questions: **how fast is
 
 ### 3. Warmup Strategy
 
-Warmup is applied before each measurement phase, but each pass warms something different and it is important to be precise about what.
+Warmup is applied at different points in the run, and each pass warms something different. It is important to be precise about what.
 
-- **Before `workerMs`:** A configurable number of cold worker runs are discarded before timing begins. These **do not warm the next isolate**, just reduce first-run noise. The warmup lets the OS pre-cache the worker script and allows the libuv thread pool to stabilize, but each measured run still spawns a fresh V8 instance that starts cold.
+- **Before `workerMs`:** A configurable number of cold worker runs are discarded **before the by-input-size loop**, using the **smallest** sieve `limit` (`LIMITS[0]`). That keeps the throwaway work cheap while still exercising the same worker entry path. These runs **do not warm the next isolate** (each cold worker is a new V8 isolate); they reduce first-run noise from the OS page cache for the worker script and one-time Node.js module loader overhead in the parent.
 
 - **Before `mainMs`:** The same number of throwaway `primeSieve` calls are made on the main thread before timing. This is **symmetric with the warm worker's pre-run count**, ensuring both are compared after an equivalent number of JIT-compilation opportunities. Without this, `mainMs` would be measuring a partially cold V8 state against a fully warm worker.
 
 - **Before `warmWorkerMs`:** Throwaway jobs are sent to the persistent worker before the timer starts. These warm the worker's V8 instance in the same spirit as the main-thread warmup above.
 
 ```ts
-const WARMUP_COLD_RUNS = 2;
+const WARMUP_COLD_RUNS = 10;
 const WARMUP_WARM_WORKER_RUNS = 2;
 const WARMUP_MAIN_RUNS = WARMUP_WARM_WORKER_RUNS;
 
-for (const limit of LIMITS) {
-  // workerMs: Stabilize OS caching and libuv thread pool
-  for (let i = 0; i < WARMUP_COLD_RUNS; i++) {
-    await runColdWorkerOnce(limit);
-  }
+const WARMUP_LIMIT = LIMITS[0];
+for (let i = 0; i < WARMUP_COLD_RUNS; i++) {
+  await runColdWorkerOnce(WARMUP_LIMIT);
+}
+if (WARMUP_SETTLE_MS > 0) {
+  await new Promise((resolve) => setTimeout(resolve, WARMUP_SETTLE_MS));
+}
 
-  // mainMs: Symmetric main thread warmup. 
+for (const limit of LIMITS) {
+  // mainMs: Symmetric main thread warmup.
   // Matches the warm worker's pre-run count
   for (let i = 0; i < WARMUP_MAIN_RUNS; i++) primeSieve(limit);
 
@@ -160,7 +163,7 @@ for (const limit of LIMITS) {
 }
 ```
 
-- **Before the scaling section:** A **full pool at maximum size runs one job each** before timing begins. This ensures all workers in the pool have loaded the script and JIT-compiled the function before any wall-time measurement starts. A short settle delay follows each warmup phase to allow OS scheduling pressure to subside.
+- **Before the scaling section:** A **full pool at maximum size runs one job each** before timing begins. This ensures all workers in the pool have loaded the script and JIT-compiled the function before any wall-time measurement starts. A short settle delay follows the global cold-worker warmup and again after this pool warmup to allow OS scheduling pressure to subside.
 ```ts
 const maxPoolSize = Math.min(CPU_CORE_COUNT, 8);
 const warmPoolSize = Math.min(maxPoolSize, SCALING_ITERATIONS);
@@ -204,7 +207,7 @@ Warm worker measurements tend to have higher variance at large input sizes due t
 
 The scaling measurement answers a different question: not what each pattern costs in isolation, but **how wall time changes as more workers are added** to split a fixed total workload.
 
-A persistent worker pool is used throughout. A fixed number of iterations are distributed across the pool using a work-stealing loop: **each worker pulls the next available job from a shared counter as soon as it finishes its current one**. This avoids pre-partitioning the work unevenly and keeps all workers busy until the queue is exhausted.
+A persistent worker pool is used throughout. A fixed number of iterations are distributed across the pool using a work-stealing loop: **each worker pulls the next available job from a shared counter as soon as it finishes its current one**. This avoids pre-partitioning the work unevenly and keeps all workers busy until the queue is exhausted. Wall time **ends when the last job completes**; `worker.terminate()` runs afterward and is not counted, so the curve is not biased by shutdown cost that scales with pool size (and that a long-lived pool would amortize).
 
 ```ts
 async function measurePooledWallMs(
@@ -228,11 +231,10 @@ async function measurePooledWallMs(
 
   try {
     await Promise.all(workers.map((w) => workerLoop(w)));
+    return performance.now() - t0;
   } finally {
     await Promise.all(workers.map((w) => w.terminate()));
   }
-
-  return performance.now() - t0;
 }
 
 const points: ScalingPoint[] = [];
@@ -307,15 +309,14 @@ const REPEATS_PER_POINT = 3;
 Change:
 
 ```ts
-const WARMUP_COLD_RUNS = 2;
+const WARMUP_COLD_RUNS = 10;
 ```
 
-**Set `WARMUP_COLD_RUNS` to 0, then to 10.** At 0 the OS has not pre-cached the worker script before the first timed run. At 10 the path has been exercised many more times before timing begins.
+**Set `WARMUP_COLD_RUNS` to 0, then to 30.** At 0 the OS has not pre-cached the worker script before the first timed cold worker at **any** input size. At 30 the path has been exercised many times once, before the by-input-size loop.
 
 **What to observe:**
 - Does `workerMs` change at small input sizes when warmup is removed entirely?
-- Does increasing to 10 warmup runs reduce `workerMs` or its variance, or does it stay flat?
-- At which input size, if any, does the warmup have the most visible effect?
+- Does increasing to 30 warmup runs reduce `workerMs` or its variance across the table, or does it stay flat?
 
 ### 3) Remove symmetric main thread warmup
 
@@ -352,10 +353,10 @@ const SCALING_ITERATIONS = 60;
 Change:
 
 ```ts
-const LIMITS = [200_000, 500_000, 1_500_000, 4_000_000, 10_000_000] as const;
+const LIMITS = [100_000, 800_000, 2_000_000, 5_000_000, 10_000_000] as const;
 ```
 
-**Change `LIMITS` to smaller input sizes.** Swap the input size ladder to `[100_000, 250_000, 500_000, 1_750_000, 1_000_000]`. Each job now finishes faster across the board, shifting the balance between compute time and overhead at every point in the curve.
+**Change `LIMITS` to smaller input sizes.** Swap the input size ladder to `[10_000, 80_000, 200_000, 500_000, 1_000_000]`. Each job now finishes faster across the board, shifting the balance between compute time and overhead at every point in the curve.
 
 **What to observe:**
 - Does `workerMs` remain in roughly the same range even as the computation becomes lighter, indicating that spawn cost really dominates?
@@ -366,17 +367,17 @@ const LIMITS = [200_000, 500_000, 1_500_000, 4_000_000, 10_000_000] as const;
 Change:
 
 ```ts
-const SCALING_SIEVE_LIMIT = 4_000_000;
+const SCALING_SIEVE_LIMIT = 2_000_000;
 ```
 
-**Reduce `SCALING_SIEVE_LIMIT` from 4 000 000 to 200 000.** Each job now finishes much faster, making IPC overhead proportionally larger relative to compute time.
+**Reduce `SCALING_SIEVE_LIMIT` from 2 000 000 to 200 000.** Each job now finishes much faster, making IPC overhead proportionally larger relative to compute time.
 
 **What to observe:**
 - Does the 1-worker case get closer to or further from the sequential baseline?
 - At which worker count, if any, does wall time stop improving?
 - Does the regression at high worker counts appear earlier, later, or not at all?
 
-### 7) Challenge: replace the prime sieve with matrix multiplication
+### 7) Challenge: Replace the prime sieve with matrix multiplication
 
 Swap `primeSieve` for a naive matrix multiply over two `N × N` matrices of random floats. Unlike the sieve, a matrix multiply scales as O(N³) in compute and operates on data that can fit in cache for small `N`, making it a genuinely CPU-bound task rather than a memory-bandwidth-bound one. Replace all `primeSieve(sieveLimit)` calls with `matMul(n)` and adjust input sizes so a single call takes roughly the same wall time as the sieve did at your chosen limit (start around `n = 150`).
 

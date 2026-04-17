@@ -46,11 +46,11 @@ const EXPERIMENTS: Experiment[] = [
     topics: [
       { title: "Concept" },
       { title: "Hypothesis" },
-      { title: "Measuring ordering" },
+      { title: "Methodology" },
       { title: "Running the experiment" },
       { title: "Analysis" },
       { title: "Explore the Code" },
-      { title: "Final takeaway" },
+      { title: "Final takeaways" },
     ],
   },
   {

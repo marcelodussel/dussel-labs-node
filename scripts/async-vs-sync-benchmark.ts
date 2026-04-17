@@ -12,38 +12,43 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 /** Same file counts as the lab chart for comparable curves. */
-const FILE_COUNTS = [10, 50, 100, 500, 1000] as const;
+const FILE_COUNTS = [10, 40, 90, 180, 340, 680, 1000] as const;
 //const FILE_COUNTS = [10, 100, 1000, 10000] as const;
 
 /**
  * Unique scenario layout: one backing file with contiguous fixed-size regions.
- * For each point, sync reads regions [syncOffset..syncOffset+N) and async reads
- * regions [asyncOffset..asyncOffset+N), where offsets advance by N each point.
+ * For each point, the sequential leg reads regions [sequentialOffset..+N) and the
+ * concurrent leg reads regions [concurrentOffset..+N), where offsets advance by N each point.
  */
-const UNIQUE_SYNC_RESERVED_REGIONS = 1; /** Region 0 is reserved for warmup requests and excluded from timed sync reads. */
+const UNIQUE_SYNC_RESERVED_REGIONS = 1; /** Region 0 is reserved for warmup requests and excluded from timed sequential-leg reads. */
 const UNIQUE_WARMUP_REQUESTS = 20; /** Number of warmup requests to make before starting the timed runs. */
 const UNIQUE_REGIONS_PER_LEG =
-  UNIQUE_SYNC_RESERVED_REGIONS + FILE_COUNTS.reduce((sum, n) => sum + n, 0); /** Total number of regions in one leg of the unique file (reserved for warmup + file counts). */
-const UNIQUE_FILE_TOTAL = 2 * UNIQUE_REGIONS_PER_LEG; /** Total number of regions in the unique file (sync + async). */
+  UNIQUE_SYNC_RESERVED_REGIONS + FILE_COUNTS.reduce((sum, n) => sum + n, 0); /** Regions per leg: warmup reserve + all file-count points (sequential or concurrent slab). */
+const UNIQUE_FILE_TOTAL = 2 * UNIQUE_REGIONS_PER_LEG; /** Total regions: sequential leg + concurrent leg. */
 
 /** Averages this many timed runs per file count for the cached same-file scenario. */
-const REPEATS_PER_POINT_CACHED = 3; /** Number of timed runs per file count for the cached same-file scenario. Avoids flucuations due to random noise. */
+const REPEATS_PER_POINT_CACHED = 20; /** Number of timed runs per file count for the cached same-file scenario. Avoids flucuations due to random noise. */
 
 const ASYNC_VS_SYNC_FILE_BYTES = 2 ** 14; /** 16 KiB (cached scenario + per-read length in unique scenario) */
 
-const UNIQUE_HTTP_CONCURRENCY = 50; /** Number of concurrent HTTP requests to make for the unique scenario. */
-const REPEATS_PER_POINT_UNIQUE = 1; /** Number of timed runs per file count for the unique scenario. */
+const UNIQUE_HTTP_CONCURRENCY = 10; /** Number of concurrent HTTP requests to make for the unique scenario. */
 
-interface AsyncVsSyncRun {
+interface AsyncVsSyncCachedRun {
   fileCount: number;
   syncMs: number;
   asyncMs: number;
 }
 
+interface AsyncVsSyncUniqueRun {
+  fileCount: number;
+  sequentialMs: number;
+  concurrentMs: number;
+}
+
 interface AsyncVsSyncResult {
   name: "async-vs-sync";
-  cachedSameFile: { runs: AsyncVsSyncRun[] };
-  uniqueFiles: { runs: AsyncVsSyncRun[] };
+  cachedSameFile: { runs: AsyncVsSyncCachedRun[] };
+  uniqueFiles: { runs: AsyncVsSyncUniqueRun[] };
   meta: {
     nodeVersion: string;
     repeatsPerPointCached: number;
@@ -182,7 +187,7 @@ async function main(): Promise<void> {
   );
   writeFileSync(samePath, Buffer.alloc(ASYNC_VS_SYNC_FILE_BYTES, 0xab));
 
-  const cachedRuns: AsyncVsSyncRun[] = [];
+  const cachedRuns: AsyncVsSyncCachedRun[] = [];
 
   try {
     readFileSync(samePath); 
@@ -192,8 +197,8 @@ async function main(): Promise<void> {
       let syncSum = 0;
       let asyncSum = 0;
       for (let r = 0; r < REPEATS_PER_POINT_CACHED; r++) {
-        syncSum += measureSyncSameFile(samePath, fileCount);
         asyncSum += await measureAsyncSameFile(samePath, fileCount);
+        syncSum += measureSyncSameFile(samePath, fileCount);
       }
       cachedRuns.push({
         fileCount,
@@ -222,7 +227,7 @@ async function main(): Promise<void> {
     Buffer.alloc(UNIQUE_FILE_TOTAL * ASYNC_VS_SYNC_FILE_BYTES, 0xab),
   );
 
-  const uniqueRuns: AsyncVsSyncRun[] = [];
+  const uniqueRuns: AsyncVsSyncUniqueRun[] = [];
   let rangeServer: { baseUrl: string; close: () => Promise<void> } | undefined;
   try {
     rangeServer = await startRangeServer(
@@ -233,25 +238,25 @@ async function main(): Promise<void> {
     for (let i = 0; i < UNIQUE_WARMUP_REQUESTS; i++) {
       await fetchRangeBody(rangeServer.baseUrl, 0);
     }
-    let syncOffset = UNIQUE_SYNC_RESERVED_REGIONS;
-    let asyncOffset = UNIQUE_REGIONS_PER_LEG;
+    let sequentialOffset = UNIQUE_SYNC_RESERVED_REGIONS;
+    let concurrentOffset = UNIQUE_REGIONS_PER_LEG;
     for (const fileCount of FILE_COUNTS) {
-      const syncMs = await measureSequentialHttp(
+      const sequentialMs = await measureSequentialHttp(
         rangeServer.baseUrl,
-        syncOffset,
+        sequentialOffset,
         fileCount,
       );
-      const asyncMs = await measureConcurrentHttp(
+      const concurrentMs = await measureConcurrentHttp(
         rangeServer.baseUrl,
-        asyncOffset,
+        concurrentOffset,
         fileCount,
       );
-      syncOffset += fileCount;
-      asyncOffset += fileCount;
+      sequentialOffset += fileCount;
+      concurrentOffset += fileCount;
       uniqueRuns.push({
         fileCount,
-        syncMs: Number(syncMs.toFixed(4)),
-        asyncMs: Number(asyncMs.toFixed(4)),
+        sequentialMs: Number(sequentialMs.toFixed(4)),
+        concurrentMs: Number(concurrentMs.toFixed(4)),
       });
     }
   } finally {
@@ -280,7 +285,7 @@ async function main(): Promise<void> {
     meta: {
       nodeVersion: process.version,
       repeatsPerPointCached: REPEATS_PER_POINT_CACHED,
-      repeatsPerPointUnique: REPEATS_PER_POINT_UNIQUE,
+      repeatsPerPointUnique: 1,
       fileSizeBytes: ASYNC_VS_SYNC_FILE_BYTES,
       uniqueHttpConcurrency: UNIQUE_HTTP_CONCURRENCY,
     },

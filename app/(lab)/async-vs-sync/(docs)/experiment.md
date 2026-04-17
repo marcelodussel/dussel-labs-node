@@ -6,7 +6,7 @@
 
 Node.js exposes two paradigms for I/O: synchronous APIs (e.g. `readFileSync`) that block the event loop until the operation completes, and asynchronous APIs (e.g. `readFile`, `fetch`) that yield control back to the event loop while waiting, allowing other work to proceed concurrently.
 
-In theory, **async I/O shines when operations can overlap**. The event loop dispatches multiple requests and collects results as they arrive, rather than waiting for each one in turn. **Sync I/O**, on the other hand, is simpler and carries less scheduling overhead, which can make it **faster when there's nothing to parallelize**.
+In theory, **async I/O shines when operations can overlap**. The event loop dispatches multiple requests and collects results as they arrive, rather than waiting for each one in turn. **Sync I/O**, on the other hand, follows a single sequential path with no fan-out of concurrent completions, which can make it **faster when there's nothing to parallelize** or when the async alternative queues far more concurrent work than the runtime can absorb cheaply.
 
 This experiment measures that tradeoff by reading different amounts of data under both paradigms, and observing how each approach behaves as the amount of data grows.
 
@@ -14,7 +14,7 @@ This experiment measures that tradeoff by reading different amounts of data unde
 
 ## Hypothesis
 
-**Sync** will perform competitively at low file counts, where the simplicity of sequential execution and the absence of scheduling overhead work in its favor.
+**Sync** will perform competitively at low file counts and in cache-dominated cases, where sequential execution avoids fan-out costs (thread-pool queuing, many allocations, promise completions) that buy little when real I/O latency is gone.
 
 **Async** is expected to pull ahead as N scales, since concurrent requests can overlap I/O latency that the sequential approach must stack. However, the actual speedup is unlikely to approach the theoretical ceiling, considering that real-world factors will tax the async path in ways that are difficult to predict without running the experiment.
 
@@ -42,11 +42,11 @@ async function measureAsync(path: string, n: number): Promise<number> {
 }
 ```
 
-The problem with this approach is that **repeatedly reading the same file path allows the OS to cache the file in memory**, effectively removing disk latency from the equation. Since there is no real I/O wait to hide, async concurrency offers no advantage and **sync wins simply because it avoids Promise scheduling overhead entirely.**
+Two effects combine. **Reading the same path repeatedly keeps data in the OS page cache**, so disk latency largely disappears—there is little real I/O wait for async concurrency to overlap. Separately, `measureAsyncSameFile` fans out *N* concurrent `readFile` calls via `Promise.all`. Those operations run on libuv's fixed-size thread pool (default four workers): at large *N* (e.g. 1000), work queues up, threads contend, and you pay for *N* buffer allocations, *N* promise resolutions and microtasks, and often extra GC pressure—while sync runs *N* sequential reads with none of that fan-out. **The honest picture is not that sync "skips Promise scheduling" in the abstract; it is that async here pays thread-pool contention and allocation amplification that a hot-cache workload does not amortize, and that sync avoids entirely.**
 
 We will keep this test in the final study, however. It serves as a useful baseline: by comparing its absolute values against the corrected benchmark, we can quantify exactly how much the cache inflates sync's advantage and ground the rest of the results in something concrete.
 
-> **Key insight:** Naive “same file N times” benchmarks results in **OS caching** which can make sync look unrealistically good.
+> **Key insight:** Naive “same file N times” benchmarks hit **OS caching** and, on the async side, **mass `Promise.all` fan-out against a small libuv pool**—both skew results toward sync.
 
 ### 2. Corrected Benchmark: HTTP Server
 
@@ -66,7 +66,7 @@ const server = createServer((req, res) => {
 server.listen(0, "127.0.0.1");
 ```
 
-Each request carries real network and server processing latency that accumulates meaningfully at scale — **exactly the condition where async concurrency should have something to prove**. The server runs locally to keep the experiment self-contained and reproducible, with no external dependencies.
+Each request carries real network and server processing latency that accumulates meaningfully at scale — **exactly the condition where overlapping in-flight work should pay off**. The server runs locally to keep the experiment self-contained and reproducible, with no external dependencies.
 
 #### Warmup
 
@@ -84,27 +84,27 @@ This ensures TCP connections and server internals are initialized before measure
 
 #### Unique File Regions
 
-Without separate offsets, both paths would read the same regions, meaning not only would the async run benefit from pages already warmed by the sync run, but the sync run itself would benefit from its own previous points, as earlier file count measurements would warm the regions read by later ones.
+Without separate offsets, both legs would read the same regions, meaning not only would the concurrent run benefit from pages already warmed by the sequential run, but the sequential run itself would benefit from its own previous points, as earlier file count measurements would warm the regions read by later ones.
 
-Instead, **sync and async operate on completely independent slabs of the backing file**, and both advance their starting position after each file count point:
+Both timed legs use async `fetch`; the comparison is **sequential await-in-order versus bounded concurrency** over a latency-bearing transport, not blocking vs non-blocking I/O. The legs use **independent slabs of the backing file**, and both advance their starting position after each file count point:
 
 ```ts
-let syncOffset = UNIQUE_SYNC_RESERVED_REGIONS;
-let asyncOffset = UNIQUE_REGIONS_PER_LEG;
+let sequentialOffset = UNIQUE_SYNC_RESERVED_REGIONS;
+let concurrentOffset = UNIQUE_REGIONS_PER_LEG;
 
 for (const fileCount of FILE_COUNTS) {
-  const syncMs = await measureSequentialHttp(rangeServer.baseUrl, syncOffset, fileCount);
-  const asyncMs = await measureConcurrentHttp(rangeServer.baseUrl, asyncOffset, fileCount);
-  syncOffset += fileCount;
-  asyncOffset += fileCount;
+  const sequentialMs = await measureSequentialHttp(rangeServer.baseUrl, sequentialOffset, fileCount);
+  const concurrentMs = await measureConcurrentHttp(rangeServer.baseUrl, concurrentOffset, fileCount);
+  sequentialOffset += fileCount;
+  concurrentOffset += fileCount;
 }
 ```
 
-This guarantees that for every file count point, both paths read regions that have never been touched before. This means no cross-contamination between sync and async, and no carry-over warmth from a previous point in the same leg.
+This guarantees that for every file count point, both legs read regions that have never been touched before. This means no cross-contamination between legs, and no carry-over warmth from a previous point in the same leg.
 
 ### 3. Concurrency Design
 
-With the HTTP server in place, the async path needs a concurrency strategy. **The simplest approach is to fire all N requests at once with** `Promise.all`, but this is unrealistic: It floods the server with connections, which causes back-pressure, resource exhaustion and in real world applications could cause timeouts.
+With the HTTP server in place, the concurrent leg needs a concurrency strategy. **The simplest approach is to fire all N requests at once with** `Promise.all`, but this is unrealistic: It floods the server with connections, which causes back-pressure, resource exhaustion and in real world applications could cause timeouts.
 
 Instead, we use a bounded worker pool: **a fixed number of workers run concurrently**, each picking up the next request as soon as it finishes the previous one:
 
@@ -136,7 +136,7 @@ pnpm run benchmark:async-vs-sync
 This writes `results/async-vs-sync.json` with two scenarios:
 
 - **`cachedSameFile`**, the naive benchmark, reading the same file N times.
-- **`uniqueFiles`**, the corrected benchmark, fetching N distinct regions via the local HTTP range server.
+- **`uniqueFiles`**, HTTP range fetches over fresh regions each point — sequential vs concurrent scheduling (both async `fetch`).
 
 Upload that file below to plot both curves.
 
@@ -153,14 +153,14 @@ The benchmark is designed to be tweaked. Each parameter below changes a meaningf
 Change:
 
 ```ts
-const UNIQUE_HTTP_CONCURRENCY = 50;
+const UNIQUE_HTTP_CONCURRENCY = 10;
 ```
 
-Set it to `1` to make the async path fully sequential, removing all parallelism. Then increase it progressively to `3`, `10`, `50`, `100`.
+Set it to `1` to make the concurrent leg fully sequential, removing all parallelism. Then try `3`, `8`, `50` to see how little the curve changes past ~8 — the effective ceiling here is set by libuv's default thread pool (4) and undici's per-origin socket cap (~6), so workers beyond that mostly queue.
 
 **What to observe:**
 
-- How little the speedup curve changes across values
+- How little the speedup curve changes
 - At what point adding more workers stops making any difference
 
 ### 2) Change the scale
@@ -168,14 +168,14 @@ Set it to `1` to make the async path fully sequential, removing all parallelism.
 Change:
 
 ```ts
-const FILE_COUNTS = [10, 50, 100, 500, 1000] as const;
+const FILE_COUNTS = [10, 40, 90, 180, 340, 680, 1000] as const;
 ```
 
 Add smaller values like `1` and `5`, or push higher with `5000` and `10000`.
 
 **What to observe:**
 
-- Where async starts paying off on the HTTP scenario
+- Where concurrency starts paying off on the HTTP scenario
 - Whether sync's dominance in the cached scenario holds at extreme scale
 
 ### 3) Change payload size
@@ -193,22 +193,7 @@ Try a much smaller value like `1024` (1 KiB) or a larger one like `2 ** 20` (1 M
 - Whether file size affects the crossover point between sync and async
 - How the HTTP server throughput holds up when serving much larger payloads per request
 
-### 4) Stabilize the average
-
-Change:
-
-```ts
-const REPEATS_PER_POINT_CACHED = 3;
-```
-
-Increase it to `10` or `20` to get more stable averages, or reduce it to `1` to see how much variance a single run carries.
-
-**What to observe:**
-
-- Whether the cached same-file results stabilize across repeats
-- How much the averaged values shift from the 3-repeat baseline
-
-### 5) Remove warmup effects
+### 4) Remove warmup effects
 
 Change:
 
@@ -222,6 +207,20 @@ Set it to `0` to remove warmup entirely.
 
 - Whether the `N=10` results become noticeably noisier or skewed compared to runs with warmup
 - How much cold-start TCP and server initialization cost bleeds into the first measured requests
+
+### 5) Stabilize the average
+
+Change:
+
+```ts
+const REPEATS_PER_POINT_CACHED = 20;
+```
+
+Reduce it to `3` or `1` to see how much variance a single run carries against the 20-repeat baseline.
+
+**What to observe:**
+
+- At low repeat counts, you may see a mid-curve “fast window” where one `fileCount` is unusually fast. This is caused by V8’s TurboFan tier-up happening mid-measurement: once `readFile` and the `Promise.all` wrapper become hot, they get optimized, skewing that point downward. With higher repeat counts, the JIT stabilizes before timing begins, and the anomaly disappears.
 
 ### 6) Reduce server overhead
 
@@ -241,8 +240,8 @@ pnpm run benchmark:async-vs-sync-buffered
 
 **What to observe:**
 
-- Whether eliminating stream overhead changes async's performance in the `uniqueFiles` scenario
-- Whether the effect is most visible in the `N=50–100` range where async struggles most
+- Whether eliminating stream overhead changes the concurrent leg in the `uniqueFiles` scenario
+- Whether the effect is most visible in the `N=50–100` range where the concurrent leg struggles most
 
 ---
 

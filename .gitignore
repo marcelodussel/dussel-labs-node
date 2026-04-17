@@ -41,4 +41,8 @@ yarn-error.log*
 next-env.d.ts
 
 # local benchmark output
-/results/event-loop.json
+/results/*.json
+
+# agents files created by Next
+AGENTS.md
+CLAUDE.md

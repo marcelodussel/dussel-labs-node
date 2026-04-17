@@ -107,11 +107,10 @@ async function measurePooledWallMs(fibN: number, taskCount: number, poolSize: nu
 
   try {
     await Promise.all(workers.map((w) => workerLoop(w)));
+    return performance.now() - t0;
   } finally {
     await Promise.all(workers.map((w) => w.terminate()));
   }
-
-  return performance.now() - t0;
 }
 
 function measureSequentialMainMs(fibN: number, taskCount: number): number {

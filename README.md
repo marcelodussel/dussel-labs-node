@@ -54,7 +54,7 @@ A realistic comparison between synchronous and asynchronous I/O.
 - Controlled concurrency (worker pool)
 
 **Key insight:**
-> Overhead cost is relevant, which means async is not inherently faster.
+> Async's win depends on whether overlapping I/O can hide the overhead.
 
 ---
 
@@ -87,7 +87,7 @@ The experiments are designed around this reality: warmup phases, averaged repeat
  
 **Prerequisites:**
 
-- Node.js 20+
+- Node.js 24+
 - `pnpm`
 - Git
 
@@ -134,9 +134,9 @@ Each command writes a JSON file to `results/`. Open the app, navigate to the cor
 node-performance-lab/
 │
 ├── scripts/
-│   ├── event-loop/
-│   ├── async-vs-sync/
-│   └── cpu-bound/
+│   ├── event-loop-benchmark.ts
+│   ├── async-vs-sync-benchmark.ts
+│   └── cpu-bound-benchmark.ts
 │
 ├── results/
 │   ├── event-loop.json
@@ -190,7 +190,7 @@ This lab:
 
 | Layer | Tech |
 |---|---|
-| Runtime | Node.js 20+ |
+| Runtime | Node.js 24 |
 | Language | TypeScript 5 |
 | Package manager | pnpm |
 | Framework | Next.js 16 |

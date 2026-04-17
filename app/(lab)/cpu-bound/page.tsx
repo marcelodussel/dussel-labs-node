@@ -78,12 +78,15 @@ const codeWarmupLoopSketch = `const WARMUP_COLD_RUNS = 2;
 const WARMUP_WARM_WORKER_RUNS = 2;
 const WARMUP_MAIN_RUNS = WARMUP_WARM_WORKER_RUNS;
 
-for (const limit of LIMITS) {
-  // workerMs: Stabilize OS caching and libuv thread pool
-  for (let i = 0; i < WARMUP_COLD_RUNS; i++) {
-    await runColdWorkerOnce(limit);
-  }
+const WARMUP_LIMIT = LIMITS[0];
+for (let i = 0; i < WARMUP_COLD_RUNS; i++) {
+  await runColdWorkerOnce(WARMUP_LIMIT);
+}
+if (WARMUP_SETTLE_MS > 0) {
+  await new Promise((resolve) => setTimeout(resolve, WARMUP_SETTLE_MS));
+}
 
+for (const limit of LIMITS) {
   // mainMs: Symmetric main thread warmup.
   // Matches the warm worker's pre-run count
   for (let i = 0; i < WARMUP_MAIN_RUNS; i++) primeSieve(limit);
@@ -142,11 +145,10 @@ const codeMeasurePooledWallMs = `async function measurePooledWallMs(
 
   try {
     await Promise.all(workers.map((w) => workerLoop(w)));
+    return performance.now() - t0;
   } finally {
     await Promise.all(workers.map((w) => w.terminate()));
   }
-
-  return performance.now() - t0;
 }
 
 const points: ScalingPoint[] = [];
@@ -168,15 +170,15 @@ const codeScalingWorkerCounts = `function scalingWorkerCounts(): number[] {
 
 const codeExploreRepeatsPerPoint = `const REPEATS_PER_POINT = 3;`;
 
-const codeExploreWarmupColdRuns = `const WARMUP_COLD_RUNS = 2;`;
+const codeExploreWarmupColdRuns = `const WARMUP_COLD_RUNS = 10;`;
 
 const codeExploreWarmupMainRuns = `const WARMUP_MAIN_RUNS = WARMUP_WARM_WORKER_RUNS;`;
 
 const codeExploreScalingIterations = `const SCALING_ITERATIONS = 60;`;
 
-const codeExploreLimits = `const LIMITS = [200_000, 500_000, 1_500_000, 4_000_000, 10_000_000] as const;`;
+const codeExploreLimits = `const LIMITS = [100_000, 800_000, 2_000_000, 5_000_000, 10_000_000] as const;`;
 
-const codeExploreScalingSieveLimit = `const SCALING_SIEVE_LIMIT = 4_000_000;`;
+const codeExploreScalingSieveLimit = `const SCALING_SIEVE_LIMIT = 2_000_000;`;
 
 const codeExploreMatMul = `function matMul(n: number): number {
   const a = new Float64Array(n * n).map(() => Math.random());
@@ -304,32 +306,34 @@ export default function CpuBoundPage() {
                   <h4 className="text-sm font-semibold text-foreground">
                     <code className="font-mono text-primary text-sm">mainMs</code>
                   </h4>
-                  <p className="mb-0">
+                  <p className="mb-4">
                     The sieve runs <strong className="text-foreground">directly on the main thread</strong> with no
                     workers involved (default <code className="font-mono text-primary text-sm">iterations = 1</code> in{" "}
                     <code className="font-mono text-primary text-sm">measureMainMs</code>). This is the baseline: pure
                     compute cost in a warm V8 environment with no IPC or spawn overhead.
                   </p>
+                  
+                <CodeBlock code={codeMeasureMainMs} language="typescript" />
                 </div>
 
                 <div className="rounded-lg border border-border bg-card p-4 md:p-5 space-y-2 h-full">
                   <h4 className="text-sm font-semibold text-foreground">
                     <code className="font-mono text-primary text-sm">workerMs</code>
                   </h4>
-                  <p className="mb-0">
+                  <p className="mb-4">
                     A <strong className="text-foreground">fresh worker is spawned for every single run</strong>. The timer
                     starts before <code className="font-mono text-primary text-sm">new Worker()</code> and stops after the
                     worker posts its result and is terminated. This <strong className="text-foreground">captures the full
                     cold cost</strong>: V8 isolate creation, script loading, JIT compilation from scratch, message passing,
                     and teardown.
                   </p>
+                  <CodeBlock code={codeRunColdWorkerOnce} language="typescript" />
                 </div>
-
                 <div className="rounded-lg border border-border bg-card p-4 md:p-5 space-y-2 h-full">
                   <h4 className="text-sm font-semibold text-foreground">
                     <code className="font-mono text-primary text-sm">warmWorkerMs</code>
                   </h4>
-                  <p className="mb-0">
+                  <p className="mb-4">
                     A <strong className="text-foreground">single persistent worker</strong> is created and kept alive for
                     the entire measurement. Before timing begins, a configurable number of throwaway jobs are sent to the
                     worker to let its V8 instance JIT-compile the function. The timer then wraps individual{" "}
@@ -342,9 +346,9 @@ export default function CpuBoundPage() {
                     and <code className="font-mono text-primary text-sm">mainMs</code> reflects IPC round-trip latency, not
                     a compute difference.
                   </p>
+                  <CodeBlock code={codeMeasureWarmWorkerAvgMs} language="typescript" />
                 </div>
               </div>
-
               <p className="text-sm text-muted-foreground">
                 The three columns are designed to answer three separate questions:{" "}
                 <strong className="text-foreground">
@@ -352,12 +356,6 @@ export default function CpuBoundPage() {
                   once spawn overhead is amortized.
                 </strong>
               </p>
-
-              <div className="space-y-3">
-                <CodeBlock code={codeMeasureMainMs} language="typescript" />
-                <CodeBlock code={codeRunColdWorkerOnce} language="typescript" />
-                <CodeBlock code={codeMeasureWarmWorkerAvgMs} language="typescript" />
-              </div>
             </div>
           </div>
 
@@ -367,8 +365,8 @@ export default function CpuBoundPage() {
             <h3 className="text-base font-semibold text-foreground tracking-tight mb-2">3. Warmup Strategy</h3>
             <div className="space-y-4">
               <p>
-                Warmup is applied before each measurement phase, but each pass warms something different and it is
-                important to be precise about what.
+                Warmup is applied at different points in the run, and each pass warms something different. It is important
+                to be precise about what.
               </p>
               <ul className="list-disc pl-5 space-y-3">
                 <li>
@@ -377,10 +375,14 @@ export default function CpuBoundPage() {
                   </strong>
                   <br />
                   <span className="text-muted-foreground">
-                    A configurable number of cold worker runs are discarded before timing begins. These{" "}
-                    <strong className="text-foreground">do not warm the next isolate</strong>, just reduce first-run
-                    noise. The warmup lets the OS pre-cache the worker script and allows the libuv thread pool to
-                    stabilize, but each measured run still spawns a fresh V8 instance that starts cold.
+                    A configurable number of cold worker runs are discarded{" "}
+                    <strong className="text-foreground">once, before the by-input-size loop</strong>, using the smallest
+                    sieve <code className="font-mono text-primary text-sm">limit</code> (
+                    <code className="font-mono text-primary text-sm">LIMITS[0]</code>) so throwaway work stays cheap while
+                    still hitting the same worker entry path. These runs{" "}
+                    <strong className="text-foreground">do not warm the next isolate</strong> (each cold worker is a new
+                    V8 isolate); they cut noise from the OS page cache for the worker script and one-time loader overhead
+                    in the parent.
                   </span>
                 </li>
                 <li>
@@ -416,7 +418,8 @@ export default function CpuBoundPage() {
                   <span className="text-muted-foreground">
                     A full pool at maximum size runs one job each before timing begins. This ensures all workers in the pool
                     have loaded the script and JIT-compiled the function before any wall-time measurement starts. A short
-                    settle delay follows each warmup phase to allow OS scheduling pressure to subside.
+                    settle delay follows the global cold-worker warmup and again after this pool warmup to allow OS
+                    scheduling pressure to subside.
                   </span>
                 </li>
               </ul>
@@ -463,6 +466,11 @@ export default function CpuBoundPage() {
                   each worker pulls the next available job from a shared counter as soon as it finishes its current one
                 </strong>
                 . This avoids pre-partitioning the work unevenly and keeps all workers busy until the queue is exhausted.
+                Wall time{" "}
+                <strong className="text-foreground">ends when the last job completes</strong>;{" "}
+                <code className="font-mono text-primary text-sm">worker.terminate()</code> runs afterward and is not
+                counted, so the curve is not biased by shutdown cost that scales with pool size (and that a long-lived
+                pool would amortize).
               </p>
 
               <CodeBlock code={codeMeasurePooledWallMs} language="typescript" />
@@ -560,10 +568,10 @@ export default function CpuBoundPage() {
               <CodeBlock code={codeExploreWarmupColdRuns} language="typescript" />
               <p className="mb-2">
                 <strong className="text-foreground">
-                  Set <code className="font-mono text-primary text-sm">WARMUP_COLD_RUNS</code> to 0, then to 10.
+                  Set <code className="font-mono text-primary text-sm">WARMUP_COLD_RUNS</code> to 0, then to 30.
                 </strong>{" "}
-                At 0 the OS has not pre-cached the worker script before the first timed run. At 10 the path has been
-                exercised many more times before timing begins.
+                At 0 the OS has not pre-cached the worker script before the first timed cold worker. At 30 the path has been exercised many times
+                once, before the by-input-size loop.
               </p>
               <p className="font-semibold text-foreground mb-2">What to observe:</p>
               <ul className="list-disc pl-5 space-y-2 mb-0">
@@ -572,10 +580,9 @@ export default function CpuBoundPage() {
                   warmup is removed entirely?
                 </li>
                 <li>
-                  Does increasing to 10 warmup runs reduce <code className="font-mono text-primary text-sm">workerMs</code>{" "}
-                  or its variance, or does it stay flat?
+                  Does increasing to 30 warmup runs reduce <code className="font-mono text-primary text-sm">workerMs</code>{" "}
+                  or its variance across the table, or does it stay flat?
                 </li>
-                <li>At which input size, if any, does the warmup have the most visible effect?</li>
               </ul>
             </div>
 
@@ -633,7 +640,7 @@ export default function CpuBoundPage() {
                 </strong>{" "}
                 Swap the input size ladder to{" "}
                 <code className="font-mono text-primary text-sm">
-                  [100_000, 250_000, 500_000, 1_750_000, 1_000_000]
+                  [10_000, 80_000, 200_000, 500_000, 1_000_000]
                 </code>
                 . Each job now finishes faster across the board, shifting the balance between compute time and overhead at
                 every point in the curve.
@@ -657,7 +664,7 @@ export default function CpuBoundPage() {
               <CodeBlock code={codeExploreScalingSieveLimit} language="typescript" />
               <p className="mb-2">
                 <strong className="text-foreground">
-                  Reduce <code className="font-mono text-primary text-sm">SCALING_SIEVE_LIMIT</code> from 4 000 000 to 200
+                  Reduce <code className="font-mono text-primary text-sm">SCALING_SIEVE_LIMIT</code> from 2 000 000 to 200
                   000.
                 </strong>{" "}
                 Each job now finishes much faster, making IPC overhead proportionally larger relative to compute time.

@@ -8,11 +8,10 @@
     "start": "next start",
     "lint": "eslint",
     "benchmark:event-loop": "tsx scripts/event-loop-benchmark.ts",
-    "benchmark:event-loop-single": "tsx scripts/event-loop-benchmark-single.ts",
     "benchmark:async-vs-sync": "tsx scripts/async-vs-sync-benchmark.ts",
     "benchmark:async-vs-sync-buffered": "tsx scripts/async-vs-sync-benchmark-buffered.ts",
     "benchmark:cpu-bound": "tsx scripts/cpu-bound-benchmark.ts",
-    "benchmark:cpu-bound-new": "tsx scripts/cpu-bound-benchmark-new.ts"
+    "benchmark:event-loop-single": "tsx scripts/_draft/event-loop-benchmark-single.ts"
   },
   "dependencies": {
     "@ecosy/next-themes": "^0.4.6",
@@ -22,6 +21,7 @@
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "recharts": "^3.8.1",
+    "shiki": "^4.0.2",
     "tailwind-merge": "^3.5.0"
   },
   "devDependencies": {

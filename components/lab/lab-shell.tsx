@@ -7,6 +7,7 @@ import { ExperimentFooterNav } from "@/components/lab/experiment-footer-nav";
 import { Sidebar } from "@/components/lab/sidebar";
 
 function useIsClient() {
+  // Use useSyncExternalStore for SSR-safe "is client" detection (avoids hydration mismatch vs effect-based state).
   return useSyncExternalStore(
     () => () => {},
     () => true,

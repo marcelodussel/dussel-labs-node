@@ -5,22 +5,38 @@ import { useCallback, useMemo, useState } from "react";
 import { ExperimentChart } from "@/components/lab/experiment-chart";
 import { ExperimentSection } from "@/components/lab/experiment-section";
 import { MetricCard } from "@/components/lab/metric-card";
+import { validateJsonUpload } from "@/components/lab/upload-guards";
 import { cn } from "@/lib/utils";
 
-export interface AsyncVsSyncRun {
+/** Cached same-path scenario: blocking readFileSync vs Promise.all(readFile). */
+export interface AsyncVsSyncCachedRun {
   fileCount: number;
   syncMs: number;
   asyncMs: number;
 }
 
-export interface AsyncVsSyncScenarioBlock {
-  runs: AsyncVsSyncRun[];
+/**
+ * Unique-regions HTTP scenario: both legs use async `fetch`, compared by
+ * scheduling — sequential await-in-order vs bounded concurrent in-flight work.
+ */
+export interface AsyncVsSyncUniqueRun {
+  fileCount: number;
+  sequentialMs: number;
+  concurrentMs: number;
+}
+
+export interface AsyncVsSyncCachedBlock {
+  runs: AsyncVsSyncCachedRun[];
+}
+
+export interface AsyncVsSyncUniqueBlock {
+  runs: AsyncVsSyncUniqueRun[];
 }
 
 export interface AsyncVsSyncResult {
   name: "async-vs-sync";
-  cachedSameFile: AsyncVsSyncScenarioBlock;
-  uniqueFiles: AsyncVsSyncScenarioBlock;
+  cachedSameFile: AsyncVsSyncCachedBlock;
+  uniqueFiles: AsyncVsSyncUniqueBlock;
   meta?: {
     nodeVersion?: string;
     repeatsPerPointCached?: number;
@@ -34,7 +50,7 @@ export interface AsyncVsSyncResult {
 
 const INVALID_MSG = "Invalid file format. Please upload a valid async-vs-sync result JSON.";
 
-function isRunRow(item: unknown): boolean {
+function isCachedRunRow(item: unknown): item is AsyncVsSyncCachedRun {
   if (item === null || typeof item !== "object") return false;
   const r = item as Record<string, unknown>;
   if (typeof r.fileCount !== "number" || !Number.isFinite(r.fileCount) || r.fileCount < 1) return false;
@@ -43,20 +59,81 @@ function isRunRow(item: unknown): boolean {
   return true;
 }
 
-function isScenarioBlock(o: unknown): o is AsyncVsSyncScenarioBlock {
+function isUniqueRunRowRaw(item: unknown): boolean {
+  if (item === null || typeof item !== "object") return false;
+  const r = item as Record<string, unknown>;
+  if (typeof r.fileCount !== "number" || !Number.isFinite(r.fileCount) || r.fileCount < 1) return false;
+  return (
+    typeof r.sequentialMs === "number" &&
+    Number.isFinite(r.sequentialMs) &&
+    typeof r.concurrentMs === "number" &&
+    Number.isFinite(r.concurrentMs)
+  );
+}
+
+function normalizeUniqueRun(item: unknown): AsyncVsSyncUniqueRun | null {
+  if (item === null || typeof item !== "object") return null;
+  const r = item as Record<string, unknown>;
+  if (typeof r.fileCount !== "number" || !Number.isFinite(r.fileCount) || r.fileCount < 1) return null;
+  if (
+    typeof r.sequentialMs === "number" &&
+    Number.isFinite(r.sequentialMs) &&
+    typeof r.concurrentMs === "number" &&
+    Number.isFinite(r.concurrentMs)
+  ) {
+    return {
+      fileCount: r.fileCount,
+      sequentialMs: r.sequentialMs,
+      concurrentMs: r.concurrentMs,
+    };
+  }
+  return null;
+}
+
+function isCachedScenarioBlock(o: unknown): o is AsyncVsSyncCachedBlock {
   if (o === null || typeof o !== "object") return false;
   const b = o as Record<string, unknown>;
   if (!Array.isArray(b.runs) || b.runs.length === 0) return false;
-  return b.runs.every(isRunRow);
+  return b.runs.every(isCachedRunRow);
 }
 
-function isAsyncVsSyncResult(data: unknown): data is AsyncVsSyncResult {
+function isUniqueScenarioBlockRaw(o: unknown): boolean {
+  if (o === null || typeof o !== "object") return false;
+  const b = o as Record<string, unknown>;
+  if (!Array.isArray(b.runs) || b.runs.length === 0) return false;
+  return b.runs.every(isUniqueRunRowRaw);
+}
+
+function isAsyncVsSyncResultRaw(data: unknown): data is {
+  name: "async-vs-sync";
+  cachedSameFile: AsyncVsSyncCachedBlock;
+  uniqueFiles: { runs: unknown[] };
+  meta?: AsyncVsSyncResult["meta"];
+} {
   if (data === null || typeof data !== "object") return false;
   const o = data as Record<string, unknown>;
   if (o.name !== "async-vs-sync") return false;
-  if (!isScenarioBlock(o.cachedSameFile)) return false;
-  if (!isScenarioBlock(o.uniqueFiles)) return false;
+  if (!isCachedScenarioBlock(o.cachedSameFile)) return false;
+  if (!isUniqueScenarioBlockRaw(o.uniqueFiles)) return false;
   return true;
+}
+
+function normalizeAsyncVsSyncResult(data: unknown): AsyncVsSyncResult | null {
+  if (!isAsyncVsSyncResultRaw(data)) return null;
+  const o = data as Record<string, unknown>;
+  const uniqueBlock = o.uniqueFiles as { runs: unknown[] };
+  const runs: AsyncVsSyncUniqueRun[] = [];
+  for (const row of uniqueBlock.runs) {
+    const n = normalizeUniqueRun(row);
+    if (n === null) return null;
+    runs.push(n);
+  }
+  return {
+    name: "async-vs-sync",
+    cachedSameFile: o.cachedSameFile as AsyncVsSyncCachedBlock,
+    uniqueFiles: { runs },
+    meta: (o.meta ?? undefined) as AsyncVsSyncResult["meta"],
+  };
 }
 
 function readFileAsText(file: File): Promise<string> {
@@ -68,36 +145,44 @@ function readFileAsText(file: File): Promise<string> {
   });
 }
 
-function formatSpeedup(syncMs: number, asyncMs: number): string {
-  if (asyncMs <= 0) return "—";
-  return `${(syncMs / asyncMs).toFixed(2)}×`;
+function formatSpeedup(numeratorMs: number, denominatorMs: number): string {
+  if (denominatorMs <= 0) return "—";
+  return `${(numeratorMs / denominatorMs).toFixed(2)}×`;
 }
 
-function formatAsyncAverage(syncMs: number, asyncMs: number): string {
-  if (syncMs <= 0 || asyncMs <= 0) return "—";
-  const ratio = asyncMs / syncMs;
+/** For cached: async vs sync wall time. For unique: concurrent vs sequential wall time. */
+function formatSecondLegAverage(firstMs: number, secondMs: number): string {
+  if (firstMs <= 0 || secondMs <= 0) return "—";
+  const ratio = secondMs / firstMs;
   if (!Number.isFinite(ratio)) return "—";
   if (ratio >= 1) return `${ratio.toFixed(1)}× slower`;
   return `${(1 / ratio).toFixed(1)}× faster`;
 }
 
-function maxRun(runs: AsyncVsSyncRun[]): AsyncVsSyncRun | null {
+function maxCachedRun(runs: AsyncVsSyncCachedRun[]): AsyncVsSyncCachedRun | null {
   if (!runs.length) return null;
   return runs.reduce((a, b) => (a.fileCount >= b.fileCount ? a : b));
 }
 
-interface ScenarioSectionProps {
-  title: string;
-  runs: AsyncVsSyncRun[];
+function maxUniqueRun(runs: AsyncVsSyncUniqueRun[]): AsyncVsSyncUniqueRun | null {
+  if (!runs.length) return null;
+  return runs.reduce((a, b) => (a.fileCount >= b.fileCount ? a : b));
 }
 
-function ScenarioSection({ title, runs }: ScenarioSectionProps) {
-  const maxRow = useMemo(() => maxRun(runs), [runs]);
-  const chartData = runs.map((r) => ({
-    name: String(r.fileCount),
+interface CachedScenarioSectionProps {
+  title: string;
+  runs: AsyncVsSyncCachedRun[];
+}
+
+function CachedScenarioSection({ title, runs }: CachedScenarioSectionProps) {
+  const maxRow = useMemo(() => maxCachedRun(runs), [runs]);
+  const sortedRuns = useMemo(() => [...runs].sort((a, b) => a.fileCount - b.fileCount), [runs]);
+  const chartData = sortedRuns.map((r) => ({
+    fileCount: r.fileCount,
     sync: r.syncMs,
     async: r.asyncMs,
   }));
+  const xTicks = useMemo(() => sortedRuns.map((r) => r.fileCount), [sortedRuns]);
 
   if (!maxRow) return null;
 
@@ -122,8 +207,8 @@ function ScenarioSection({ title, runs }: ScenarioSectionProps) {
             icon={<Zap className="w-4 h-4" />}
           />
           <MetricCard
-            label="Async average"
-            value={formatAsyncAverage(maxRow.syncMs, maxRow.asyncMs)}
+            label="Async vs sync wall time"
+            value={formatSecondLegAverage(maxRow.syncMs, maxRow.asyncMs)}
             unit=""
             icon={<MemoryStick className="w-4 h-4" />}
           />
@@ -135,6 +220,10 @@ function ScenarioSection({ title, runs }: ScenarioSectionProps) {
         <ExperimentChart
           type="line"
           data={chartData}
+          xKey="fileCount"
+          xType="number"
+          xDomain={["dataMin", "dataMax"]}
+          xTicks={xTicks}
           dataKeys={[
             { key: "sync", color: "teal", label: "Sync (ms)" },
             { key: "async", color: "purple", label: "Async (ms)" },
@@ -183,6 +272,114 @@ function ScenarioSection({ title, runs }: ScenarioSectionProps) {
   );
 }
 
+interface UniqueScenarioSectionProps {
+  title: string;
+  runs: AsyncVsSyncUniqueRun[];
+}
+
+function UniqueScenarioSection({ title, runs }: UniqueScenarioSectionProps) {
+  const maxRow = useMemo(() => maxUniqueRun(runs), [runs]);
+  const sortedRuns = useMemo(() => [...runs].sort((a, b) => a.fileCount - b.fileCount), [runs]);
+  const chartData = sortedRuns.map((r) => ({
+    fileCount: r.fileCount,
+    sequential: r.sequentialMs,
+    concurrent: r.concurrentMs,
+  }));
+  const xTicks = useMemo(() => sortedRuns.map((r) => r.fileCount), [sortedRuns]);
+
+  if (!maxRow) return null;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h3 className="text-sm font-semibold text-foreground mb-1">{title}</h3>
+        <p className="text-xs text-muted-foreground leading-relaxed mb-3">
+          Both legs use async <code className="font-mono text-primary">fetch</code> over a local HTTP range server. The
+          comparison is sequential await-in-order versus bounded concurrency — latency-bearing transport, not blocking
+          vs non-blocking I/O.
+        </p>
+        <h4 className="text-xs font-semibold text-foreground mb-3 uppercase tracking-wider">
+          Metrics (highest file count: {maxRow.fileCount})
+        </h4>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <MetricCard
+            label={`Sequential (${maxRow.fileCount} fetches)`}
+            value={maxRow.sequentialMs}
+            unit="ms"
+            icon={<Clock className="w-4 h-4" />}
+          />
+          <MetricCard
+            label={`Concurrent (${maxRow.fileCount} fetches)`}
+            value={maxRow.concurrentMs}
+            unit="ms"
+            icon={<Zap className="w-4 h-4" />}
+          />
+          <MetricCard
+            label="Concurrent vs sequential wall time"
+            value={formatSecondLegAverage(maxRow.sequentialMs, maxRow.concurrentMs)}
+            unit=""
+            icon={<MemoryStick className="w-4 h-4" />}
+          />
+        </div>
+      </div>
+
+      <div>
+        <h4 className="text-sm font-semibold text-foreground mb-3">Throughput by file count</h4>
+        <ExperimentChart
+          type="line"
+          data={chartData}
+          xKey="fileCount"
+          xType="number"
+          xDomain={["dataMin", "dataMax"]}
+          xTicks={xTicks}
+          dataKeys={[
+            { key: "sequential", color: "teal", label: "Sequential (ms)" },
+            { key: "concurrent", color: "purple", label: "Concurrent (ms)" },
+          ]}
+          xLabel="File count"
+          yLabel="Time (ms)"
+        />
+      </div>
+
+      <div>
+        <h4 className="text-sm font-semibold text-foreground mb-3">Raw data</h4>
+        <div className="rounded-lg border overflow-hidden">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b bg-muted/40">
+                <th className="text-left font-mono text-xs uppercase tracking-wider text-muted-foreground px-4 py-3">
+                  File count
+                </th>
+                <th className="text-left font-mono text-xs uppercase tracking-wider text-muted-foreground px-4 py-3">
+                  Sequential (ms)
+                </th>
+                <th className="text-left font-mono text-xs uppercase tracking-wider text-muted-foreground px-4 py-3">
+                  Concurrent (ms)
+                </th>
+                <th className="text-left font-mono text-xs uppercase tracking-wider text-muted-foreground px-4 py-3">
+                  Speedup
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.map((run) => (
+                <tr key={run.fileCount} className="border-b border-border/60 last:border-0">
+                  <td className="px-4 py-3 font-mono text-foreground">{run.fileCount}</td>
+                  <td className="px-4 py-3 font-mono text-foreground">{run.sequentialMs}</td>
+                  <td className="px-4 py-3 font-mono text-foreground">{run.concurrentMs}</td>
+                  <td className="px-4 py-3 font-mono text-foreground">
+                    {formatSpeedup(run.sequentialMs, run.concurrentMs)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function AsyncVsSyncResults() {
   const [result, setResult] = useState<AsyncVsSyncResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -197,17 +394,24 @@ export function AsyncVsSyncResults() {
       setResult(null);
       return;
     }
-    if (!isAsyncVsSyncResult(parsed)) {
+    const normalized = normalizeAsyncVsSyncResult(parsed);
+    if (normalized === null) {
       setError(INVALID_MSG);
       setResult(null);
       return;
     }
     setError(null);
-    setResult(parsed);
+    setResult(normalized);
   }, []);
 
   const processFile = useCallback(
     async (file: File) => {
+      const guardError = validateJsonUpload(file);
+      if (guardError) {
+        setError(guardError);
+        setResult(null);
+        return;
+      }
       try {
         const text = await readFileAsText(file);
         processText(text);
@@ -282,8 +486,9 @@ export function AsyncVsSyncResults() {
       {!result && (
         <div className="space-y-4">
           <p className="text-muted-foreground">
-            Run the experiment locally and upload the JSON results to visualize both scenarios (cached same-file reads
-            and strided offset reads that simulate cold regions).
+            Run the experiment locally and upload the JSON results to visualize both scenarios: cached same-file reads
+            (sync vs async APIs), and unique HTTP range fetches (sequential vs concurrent scheduling over a
+            latency-bearing transport).
           </p>
           <label
             htmlFor={inputId}
@@ -330,13 +535,10 @@ export function AsyncVsSyncResults() {
             </button>
           </div>
 
-          <ScenarioSection
-            title="Same file, cached (N reads of one path)"
-            runs={result.cachedSameFile.runs}
-          />
+          <CachedScenarioSection title="Same file, cached (N reads of one path)" runs={result.cachedSameFile.runs} />
 
-          <ScenarioSection
-            title="Unique regions (one backing file)"
+          <UniqueScenarioSection
+            title="Unique regions over HTTP (sequential vs concurrent fetch)"
             runs={result.uniqueFiles.runs}
           />
 
